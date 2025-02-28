@@ -3,8 +3,10 @@ import json
 import threading
 import tkinter as tk
 from tkinter import scrolledtext
+import tkinter.messagebox as messagebox
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import numpy as np
 import serial
 
@@ -16,6 +18,8 @@ server_socket = None
 USE_ARDUINO = False  # Falls Arduino vorhanden: True setzen
 SERIAL_PORT = "COM5"
 BAUD_RATE = 115200
+
+roll_data, pitch_data, yaw_data = [], [], []  # Daten für den Plot
 
 # Falls ein Arduino verbunden werden soll
 if USE_ARDUINO:
@@ -37,10 +41,17 @@ def process_imu_data(json_data):
     try:
         imu_data = json.loads(json_data)
 
+        # Ausgabe der empfangenen Daten
+        log_output.insert(tk.END, f"Empfangene IMU-Daten: {imu_data}\n")
+
         # Sensorwerte extrahieren
         acceleration = imu_data.get("lsm6dso lsm6dso accelerometer", [0, 0, 0])
         gyro = imu_data.get("lsm6dso lsm6dso gyroscope", [0, 0, 0])
         orientation = imu_data.get("orientation sensor", [0, 0, 0])
+
+        log_output.insert(tk.END, f"Beschleunigung: {acceleration}\n")
+        log_output.insert(tk.END, f"Gyroskop: {gyro}\n")
+        log_output.insert(tk.END, f"Orientierung: {orientation}\n")
 
         # Reihenfolge an MATLAB anpassen: Roll, Pitch, Yaw
         roll = orientation[1]
@@ -49,16 +60,16 @@ def process_imu_data(json_data):
 
         # Komplementärfilter anwenden
         dt = 0.1
-        roll_filtered = complementary_filter(roll, gyro[0], dt)
-        pitch_filtered = complementary_filter(pitch, gyro[1], dt)
-        yaw_filtered = complementary_filter(yaw, gyro[2], dt)
+        roll_filtered = complementary_filter(np.deg2rad(roll), gyro[0], dt)
+        pitch_filtered = complementary_filter(np.deg2rad(pitch), gyro[1], dt)
+        yaw_filtered = complementary_filter(np.deg2rad(yaw), gyro[2], dt, alpha=0.5)
 
         # Begrenzung der Werte auf ±13°
         angle_limit = np.deg2rad(13)
         roll_filtered = np.clip(roll_filtered, -angle_limit, angle_limit)
         pitch_filtered = np.clip(pitch_filtered, -angle_limit, angle_limit)
 
-        # Ausgabe für GUI
+        # GUI aktualisieren
         update_gui(roll_filtered, pitch_filtered, yaw_filtered)
 
         # Daten an Arduino senden
@@ -82,7 +93,7 @@ def send_to_arduino(angles):
         except:
             print("⚠️ Fehler beim Senden an Arduino")
 
-# -------------------------- IP-Adresse ermitteln -------------------------
+# --------------------------- IP-Adresse ermitteln ---------------------------
 def get_local_ip():
     """Ermittelt die IP-Adresse des Hosts."""
     return socket.gethostbyname(socket.gethostname())
@@ -100,15 +111,32 @@ def start_server():
     log_output.insert(tk.END, f"✅ Server gestartet auf {get_local_ip()}:{PORT}\n")
 
     def listen_for_clients():
-        client_socket, client_address = server_socket.accept()
-        log_output.insert(tk.END, f"✅ Verbunden mit {client_address}\n")
+        """Akzeptiert mehrere Clients und verarbeitet ihre Daten."""
+        while server_running:
+            try:
+                client_socket, client_address = server_socket.accept()
+                log_output.insert(tk.END, f"✅ Verbunden mit {client_address}\n")
 
+                thread = threading.Thread(target=handle_client, args=(client_socket,))
+                thread.start()
+
+            except OSError:
+                break  # Falls der Server gestoppt wurde
+
+    def handle_client(client_socket):
+        """Verarbeitet die IMU-Daten eines Clients."""
         with client_socket:
             while server_running:
-                json_data = client_socket.recv(1024).decode("utf-8")
-                if not json_data:
-                    break
-                process_imu_data(json_data)
+                try:
+                    json_data = client_socket.recv(1024).decode("utf-8")
+                    if not json_data:
+                        break
+                    process_imu_data(json_data)
+
+                except ConnectionResetError:
+                    break  # Falls der Client abrupt trennt
+
+        log_output.insert(tk.END, "🔌 Verbindung zum Client getrennt.\n")
 
     thread = threading.Thread(target=listen_for_clients, daemon=True)
     thread.start()
@@ -123,8 +151,31 @@ def stop_server():
     log_output.insert(tk.END, "🚫 Server gestoppt.\n")
 
 def update_gui(roll, pitch, yaw):
-    """Aktualisiert das GUI-Textfeld mit den aktuellen Werten"""
+    """Aktualisiert das GUI-Textfeld mit den aktuellen Werten und den Plot"""
     imu_text.set(f"Roll: {np.rad2deg(roll):.2f}°\nPitch: {np.rad2deg(pitch):.2f}°\nYaw: {np.rad2deg(yaw):.2f}°")
+
+    # Daten für den Plot aktualisieren
+    if len(roll_data) > 100:
+        roll_data.pop(0)
+        pitch_data.pop(0)
+        yaw_data.pop(0)
+
+    roll_data.append(np.rad2deg(roll))
+    pitch_data.append(np.rad2deg(pitch))
+    yaw_data.append(np.rad2deg(yaw))
+
+def update_plot(i):
+    """Aktualisiert den Echtzeit-Plot"""
+    ax.clear()
+    ax.plot(roll_data, label="Roll", color="r")
+    ax.plot(pitch_data, label="Pitch", color="g")
+    ax.plot(yaw_data, label="Yaw", color="b")
+    ax.set_ylim([-180, 180])
+    ax.set_title("IMU Orientation")
+    ax.set_xlabel("Time")
+    ax.set_ylabel("Angle (°)")
+    ax.legend()
+
 
 def update_port():
     """Ändert den Port basierend auf der Nutzereingabe"""
@@ -139,6 +190,13 @@ def update_port():
 def clear_log():
     """Leert das Log-Fenster"""
     log_output.delete("1.0", tk.END)
+
+def close_application():
+    """Zeigt eine Bestätigungsabfrage an und beendet die Anwendung ordnungsgemäß."""
+    if messagebox.askokcancel("Programm beenden", "Möchten Sie das Programm wirklich beenden?"):
+        stop_server()  # Sicherstellen, dass der Server-Thread gestoppt wird
+        root.quit()  # Beendet das Tkinter-Event-Loop
+        root.destroy()  # Schließt das Fenster und entfernt es aus dem Task-Manager
 
 # --------------------------- GUI-Setup ---------------------------
 root = tk.Tk()
@@ -166,14 +224,25 @@ stop_button.pack()
 clear_button = tk.Button(root, text="Log leeren", command=clear_log)
 clear_button.pack()
 
+close_button = tk.Button(root, text="Beenden", command=close_application, bg="red", fg="white")
+close_button.pack()
+
 # Textfeld für aktuelle IMU-Werte
 imu_text = tk.StringVar()
 imu_label = tk.Label(root, textvariable=imu_text, font=("Arial", 12))
 imu_label.pack()
 
 # Log-Fenster
-log_output = scrolledtext.ScrolledText(root, height=10, width=50)
+log_output = scrolledtext.ScrolledText(root, height=10, width=150)
 log_output.pack()
+
+# --------------------------- Matplotlib in Tkinter integrieren ---------------------------
+fig, ax = plt.subplots(figsize=(7, 4))  # Statt (5, 3)
+canvas = FigureCanvasTkAgg(fig, master=root)
+canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+
+# Matplotlib Echtzeit-Animation starten
+ani = FuncAnimation(fig, update_plot, interval=500)
 
 # GUI starten
 root.mainloop()
