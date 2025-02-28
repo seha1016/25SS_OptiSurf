@@ -9,6 +9,7 @@ from matplotlib.animation import FuncAnimation
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import numpy as np
 import serial
+from datetime import datetime, timezone
 
 # --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
@@ -33,6 +34,18 @@ if USE_ARDUINO:
         print("⚠️ Keine Verbindung zum Arduino! Stelle sicher, dass es angeschlossen ist.")
         USE_ARDUINO = False
 
+# --------------------------- Timestamp-Konvertierung ---------------------------
+def convert_timestamp(timestamp):
+    """Konvertiert Unix-Timestamp in ein lesbares Datum und Uhrzeit."""
+    # Falls der Timestamp in Millisekunden ist, in Sekunden umwandeln
+    if len(str(timestamp)) > 10:
+        timestamp = timestamp / 1000  # Millisekunden in Sekunden konvertieren
+
+     # Konvertiere in UTC-Zeit mit Zeitzonen-Unterstützung
+    dt = datetime.fromtimestamp(timestamp, tz=timezone.utc)
+    
+    return dt.strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]  # Millisekunden anzeigen
+
 # --------------------------- Komplementärfilter ---------------------------
 def complementary_filter(acc_angle, gyro_rate, dt, alpha=0.98):
     """Komplementärfilter zur Stabilisierung der Orientierung"""
@@ -44,15 +57,13 @@ def process_imu_data(json_data):
     try:
         imu_data = json.loads(json_data)
 
-        # Ausgabe der empfangenen Daten
-        log_output.insert(tk.END, f"Empfangene IMU-Daten: {imu_data}\n")
-        log_output.see(tk.END)  # Scrollt automatisch nach unten
-
         # Sensorwerte extrahieren
         acceleration = imu_data.get("lsm6dso lsm6dso accelerometer", [0, 0, 0])
         gyro = imu_data.get("lsm6dso lsm6dso gyroscope", [0, 0, 0])
         orientation = imu_data.get("orientation sensor", [0, 0, 0])
 
+        timestamp = imu_data.get("Timestamp", "Keine Zeitangabe")
+        log_output.insert(tk.END, f"Empfangene IMU-Daten um {convert_timestamp(timestamp)}: \n")
         log_output.insert(tk.END, f"Beschleunigung: {acceleration}\n")
         log_output.insert(tk.END, f"Gyroskop: {gyro}\n")
         log_output.insert(tk.END, f"Orientierung: {orientation}\n")
