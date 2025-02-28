@@ -19,6 +19,9 @@ USE_ARDUINO = False  # Falls Arduino vorhanden: True setzen
 SERIAL_PORT = "COM5"
 BAUD_RATE = 115200
 
+# Standard-Winkellimit (in Grad)
+angle_limit_deg = 13
+
 roll_data, pitch_data, yaw_data = [], [], []  # Daten für den Plot
 
 # Falls ein Arduino verbunden werden soll
@@ -43,6 +46,7 @@ def process_imu_data(json_data):
 
         # Ausgabe der empfangenen Daten
         log_output.insert(tk.END, f"Empfangene IMU-Daten: {imu_data}\n")
+        log_output.see(tk.END)  # Scrollt automatisch nach unten
 
         # Sensorwerte extrahieren
         acceleration = imu_data.get("lsm6dso lsm6dso accelerometer", [0, 0, 0])
@@ -52,6 +56,7 @@ def process_imu_data(json_data):
         log_output.insert(tk.END, f"Beschleunigung: {acceleration}\n")
         log_output.insert(tk.END, f"Gyroskop: {gyro}\n")
         log_output.insert(tk.END, f"Orientierung: {orientation}\n")
+        log_output.see(tk.END)  # Scrollt automatisch nach unten
 
         # Reihenfolge an MATLAB anpassen: Roll, Pitch, Yaw
         roll = orientation[1]
@@ -64,8 +69,8 @@ def process_imu_data(json_data):
         pitch_filtered = complementary_filter(np.deg2rad(pitch), gyro[1], dt)
         yaw_filtered = complementary_filter(np.deg2rad(yaw), gyro[2], dt, alpha=0.5)
 
-        # Begrenzung der Werte auf ±13°
-        angle_limit = np.deg2rad(13)
+        # Winkellimit anwenden (dynamisch über GUI einstellbar)
+        angle_limit = np.deg2rad(angle_limit_deg)
         roll_filtered = np.clip(roll_filtered, -angle_limit, angle_limit)
         pitch_filtered = np.clip(pitch_filtered, -angle_limit, angle_limit)
 
@@ -80,6 +85,7 @@ def process_imu_data(json_data):
 
     except json.JSONDecodeError:
         print("❌ Fehler beim Dekodieren der JSON-Daten")
+        log_output.see(tk.END)  # Scrollt automatisch nach unten
         return None
 
 # --------------------------- Arduino Steuerung ---------------------------
@@ -90,8 +96,10 @@ def send_to_arduino(angles):
             data_string = f"a,{angles[0]},{angles[1]},{angles[2]},z\n"
             arduino.write(data_string.encode())
             print(f"📡 Gesendet an Arduino: {data_string}")
+            log_output.see(tk.END)  # Scrollt automatisch nach unten
         except:
             print("⚠️ Fehler beim Senden an Arduino")
+            log_output.see(tk.END)  # Scrollt automatisch nach unten
 
 # --------------------------- IP-Adresse ermitteln ---------------------------
 def get_local_ip():
@@ -109,6 +117,7 @@ def start_server():
     server_socket.listen()
 
     log_output.insert(tk.END, f"✅ Server gestartet auf {get_local_ip()}:{PORT}\n")
+    log_output.see(tk.END)  # Scrollt automatisch nach unten
 
     def listen_for_clients():
         """Akzeptiert mehrere Clients und verarbeitet ihre Daten."""
@@ -116,6 +125,7 @@ def start_server():
             try:
                 client_socket, client_address = server_socket.accept()
                 log_output.insert(tk.END, f"✅ Verbunden mit {client_address}\n")
+                log_output.see(tk.END)  # Scrollt automatisch nach unten
 
                 thread = threading.Thread(target=handle_client, args=(client_socket,))
                 thread.start()
@@ -137,6 +147,7 @@ def start_server():
                     break  # Falls der Client abrupt trennt
 
         log_output.insert(tk.END, "🔌 Verbindung zum Client getrennt.\n")
+        log_output.see(tk.END)  # Scrollt automatisch nach unten
 
     thread = threading.Thread(target=listen_for_clients, daemon=True)
     thread.start()
@@ -149,6 +160,7 @@ def stop_server():
         server_socket.close()
         server_socket = None
     log_output.insert(tk.END, "🚫 Server gestoppt.\n")
+    log_output.see(tk.END)  # Scrollt automatisch nach unten
 
 def update_gui(roll, pitch, yaw):
     """Aktualisiert das GUI-Textfeld mit den aktuellen Werten und den Plot"""
@@ -176,7 +188,6 @@ def update_plot(i):
     ax.set_ylabel("Angle (°)")
     ax.legend()
 
-
 def update_port():
     """Ändert den Port basierend auf der Nutzereingabe"""
     global PORT
@@ -184,8 +195,22 @@ def update_port():
         new_port = int(port_entry.get())
         PORT = new_port
         log_output.insert(tk.END, f"🔄 Port auf {PORT} geändert.\n")
+        log_output.see(tk.END)  # Scrollt automatisch nach unten
     except ValueError:
         log_output.insert(tk.END, "⚠️ Ungültiger Port. Bitte eine Zahl eingeben.\n")
+        log_output.see(tk.END)  # Scrollt automatisch nach unten
+        
+def update_angle_limit():
+    """Aktualisiert das Winkellimit basierend auf der Nutzereingabe"""
+    global angle_limit_deg
+    try:
+        new_limit = float(angle_limit_entry.get())
+        angle_limit_deg = new_limit
+        log_output.insert(tk.END, f"🔄 Winkellimit auf {angle_limit_deg}° geändert.\n")
+        log_output.see(tk.END)  # Scrollt automatisch nach unten
+    except ValueError:
+        log_output.insert(tk.END, "⚠️ Ungültiges Winkellimit. Bitte eine Zahl eingeben.\n")
+        log_output.see(tk.END)  # Scrollt automatisch nach unten
 
 def clear_log():
     """Leert das Log-Fenster"""
@@ -204,6 +229,15 @@ root.title("IMU Server")
 
 # IP-Adresse anzeigen
 tk.Label(root, text=f"Server-IP: {get_local_ip()}").pack()
+
+# Winkellimit-Einstellung
+tk.Label(root, text="Winkellimit (°):").pack()
+angle_limit_entry = tk.Entry(root)
+angle_limit_entry.insert(0, str(angle_limit_deg))
+angle_limit_entry.pack()
+
+update_angle_button = tk.Button(root, text="Winkellimit aktualisieren", command=update_angle_limit)
+update_angle_button.pack()
 
 # Port ändern
 tk.Label(root, text="Port:").pack()
