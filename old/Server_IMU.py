@@ -4,21 +4,13 @@ import matplotlib as plt
 import numpy as np
 
 
-# FInde einen freien Port
-def find_free_port():
-    # Erzeuge einen temporären Socket
-    temp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    temp_socket.bind(('localhost', 0)) # 0 bedeutet das ein beliebiger freier Port verwendet wird
-    _, port = temp_socket.getsockname() # Hole den zugewiesenen Port
-    temp_socket.close()
-    return port
-
-
 # Definiere die IP-Adresse und den Port, auf dem der Server lauschen soll
 HOST = '0.0.0.0'
-PORT = find_free_port()
+PORT = 12345
 
-print("Der ausgewählte Port lautet: ", PORT)
+print("Der Port lautet: ", PORT)
+IP = socket.gethostbyname(socket.gethostname())
+print("Die IP lautet: ", IP)
 
 # Erstellen eines Sockets
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
@@ -52,9 +44,6 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
 
                 for key, value in imu_data.items():
                     print(f"{key}: {value}")
-
-                # printen von accelerometer
-                print(type(*list(imu_data.items())[2]))
 
             except json.JSONDecodeError:
                 print("Fehler beim Dekodieren der JSON-Daten")
