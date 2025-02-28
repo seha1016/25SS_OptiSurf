@@ -170,7 +170,7 @@ def update_plot(i):
     ax.plot(roll_data, label="Roll", color="r")
     ax.plot(pitch_data, label="Pitch", color="g")
     ax.plot(yaw_data, label="Yaw", color="b")
-    ax.set_ylim([-180, 180])
+    ax.set_ylim([-360, 360])
     ax.set_title("IMU Orientation")
     ax.set_xlabel("Time")
     ax.set_ylabel("Angle (°)")
