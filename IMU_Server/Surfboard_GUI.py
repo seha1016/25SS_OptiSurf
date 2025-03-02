@@ -46,9 +46,13 @@ L_init = 533.0   # Anfangslänge der Aktuatoren
 angle_limit_deg = 12.0
 angle_limit     = angle_limit_deg / 180.0 * math.pi
 
-# Parameter für den Cubemars-Aktor (Winkelbereich)
-P_MIN = -12.5
-P_MAX = 12.5
+# Parameter für den Cubemars-Aktor (Winkelbereich in Grad)
+P_MIN_DEG = -12.5
+P_MAX_DEG = 12.5
+
+# Umrechnung in Radiant
+P_MIN = P_MIN_DEG / 180.0 * math.pi
+P_MAX = P_MAX_DEG / 180.0 * math.pi
 
 # --------------------------- Timestamp-Konvertierung ---------------------------
 def convert_timestamp(timestamp):
@@ -202,7 +206,7 @@ def calculate_actuator_positions(roll, pitch, yaw):
     linak_out_2 = 10 * (length2 - L_init)
     linak_out_3 = 10 * (length3 - L_init)
 
-    # Begrenze die Stellwerte auf den zulässigen Bereich [0, 2500]
+    # Begrenze die Stellwerte auf den zulässigen Bereich [0, 2500] mit 10 = 1 mm
     linak_out_1 = max(min(linak_out_1, 2500), 0)
     linak_out_2 = max(min(linak_out_2, 2500), 0)
     linak_out_3 = max(min(linak_out_3, 2500), 0)
@@ -212,11 +216,11 @@ def calculate_actuator_positions(roll, pitch, yaw):
     p_des_int = float_to_uint(p_des, P_MIN, P_MAX, 16)
     
     # GUI aktualisieren
-    update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des_int)
+    update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, np.rad2deg(p_des))
 
     # Daten an Arduino senden
     if USE_ARDUINO:
-        send_to_arduino([int(linak_out_1 * 1000), int(linak_out_2 * 1000), int(linak_out_3 * 1000), int(p_des_int)])
+        send_to_arduino([int(linak_out_1), int(linak_out_2), int(linak_out_3), int(p_des_int)])
 
     return linak_out_1, linak_out_2, linak_out_3, p_des_int
 
@@ -295,9 +299,9 @@ def stop_server():
     log_output.insert(tk.END, "🚫 Server gestoppt.\n")
     log_output.see(tk.END)  # Scrollt automatisch nach unten
 
-def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des_int):
+def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des):
     """Aktualisiert das GUI-Textfeld mit den aktuellen Werten und den Plot"""
-    imu_text.set(f"Roll: {np.rad2deg(roll):.2f}°\nPitch: {np.rad2deg(pitch):.2f}°\nYaw: {np.rad2deg(yaw):.2f}°\n\n1. LINAK: {linak_out_1:.2f}\n2. LINAK: {linak_out_2:.2f}\n3. LINAK: {linak_out_3:.2f}\nCubemars: {p_des_int}")
+    imu_text.set(f"Roll: {np.rad2deg(roll):.2f}°\nPitch: {np.rad2deg(pitch):.2f}°\nYaw: {np.rad2deg(yaw):.2f}°\n\n1. LINAK: {linak_out_1:.2f}mm\n2. LINAK: {linak_out_2:.2f}mm\n3. LINAK: {linak_out_3:.2f}mm\nCubemars: {p_des}°")
 
     # Daten für den Plot aktualisieren
     if len(roll_data) > 100:
