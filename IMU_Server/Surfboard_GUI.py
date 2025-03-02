@@ -301,7 +301,7 @@ def stop_server():
 
 def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des):
     """Aktualisiert das GUI-Textfeld mit den aktuellen Werten und den Plot"""
-    imu_text.set(f"Roll: {np.rad2deg(roll):.2f}°\nPitch: {np.rad2deg(pitch):.2f}°\nYaw: {np.rad2deg(yaw):.2f}°\n\n1. LINAK: {linak_out_1:.2f}mm\n2. LINAK: {linak_out_2:.2f}mm\n3. LINAK: {linak_out_3:.2f}mm\nCubemars: {p_des}°")
+    imu_text.set(f"Roll: {np.rad2deg(roll):.2f}°\nPitch: {np.rad2deg(pitch):.2f}°\nYaw: {np.rad2deg(yaw):.2f}°\n\n1. LINAK: {linak_out_1:.2f} mm\n2. LINAK: {linak_out_2:.2f} mm\n3. LINAK: {linak_out_3:.2f} mm\nCubemars: {p_des}°")
 
     # Daten für den Plot aktualisieren
     if len(roll_data) > 100:
