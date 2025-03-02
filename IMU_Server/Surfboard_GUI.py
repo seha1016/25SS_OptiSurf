@@ -385,10 +385,15 @@ def connect_to_arduino():
     elif CONNECTION_TYPE == "ethernet":
         try:
             arduino = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            arduino.settimeout(5)  # Setzt ein Zeitlimit von 5 Sekunden
             arduino.connect((ip_arduino_var.get(), int(port_arduino_var.get())))
             print("✅ Verbindung zum Arduino über Ethernet erfolgreich!")
             log_output.insert(tk.END, "✅ Verbindung zum Arduino über Ethernet erfolgreich!\n")
             USE_ARDUINO = True
+        except socket.timeout:
+            print("⚠️ Verbindung zum Arduino über Ethernet fehlgeschlagen: Zeitlimit überschritten!")
+            log_output.insert(tk.END, "⚠️ Verbindung zum Arduino über Ethernet fehlgeschlagen: Zeitlimit überschritten!\n")
+            USE_ARDUINO = False
         except:
             print("⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.")
             log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.\n")
@@ -417,7 +422,7 @@ root = tk.Tk()
 root.title("IMU Server")
 
 # Globale Variablen für die GUI-Eingaben
-connection_type_var = tk.StringVar(value="serial")
+connection_type_var = tk.StringVar(value="ethernet")
 serial_port_var = tk.StringVar(value=SERIAL_PORT)
 baud_rate_var = tk.StringVar(value=str(BAUD_RATE))
 ip_arduino_var = tk.StringVar(value=IP_ARDUINO)
@@ -446,7 +451,7 @@ update_button.pack()
 
 # Verbindungstyp auswählen
 tk.Label(root, text="Verbindungstyp:").pack()
-connection_type_menu = tk.OptionMenu(root, connection_type_var, "serial", "ethernet")
+connection_type_menu = tk.OptionMenu(root, connection_type_var, "ethernet", "serial")
 connection_type_menu.pack()
 
 # Verbindungseinstellungen für Serial
