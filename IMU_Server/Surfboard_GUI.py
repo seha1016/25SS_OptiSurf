@@ -27,6 +27,7 @@ PORT_ARDUINO = 12345
 
 # Standard-Winkellimit (in Grad)
 angle_limit_deg = 13
+angle_limit = angle_limit_deg / 180.0 * math.pi
 
 roll_data, pitch_data, yaw_data = [], [], []  # Daten für den Plot
 
@@ -36,10 +37,6 @@ MpMa   = 570.0   # Höhe des Montagepunkts (z-Basisoffset)
 MaA    = 350.0   # Radius der Adapterplatte
 MpP    = 650.0   # Radius der Podestbasis
 L_init = 533.0   # Anfangslänge der Aktuatoren
-
-# Begrenzung der transformierten Winkel (ursprünglich 12°; Umrechnung in rad)
-angle_limit_deg = 12.0
-angle_limit     = angle_limit_deg / 180.0 * math.pi
 
 # Parameter für den Cubemars-Aktor (Winkelbereich in Grad)
 P_MIN_DEG = -12.5
