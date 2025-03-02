@@ -11,7 +11,7 @@ import numpy as np
 import serial
 import math
 from datetime import datetime, timezone
-import os
+import subprocess
 
 # --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
@@ -247,9 +247,14 @@ def get_local_ip():
 # --------------------------- GUI-Funktionen ---------------------------
 def ping_arduino():
     """Führt einen Ping-Test zum Arduino durch und gibt das Ergebnis zurück."""
-    response = os.system(f"ping -n 1 {IP_ARDUINO}")
-    print(f"Antwort des Ping-Tests: {response}")
-    return response == 0
+    response = subprocess.run(
+        ["ping", "-n", "1", IP_ARDUINO],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=subprocess.CREATE_NO_WINDOW
+    ) # hierdurch wird das Ping-Fenster unterdrückt
+    print(f"🔗 Ping-Test zum Arduino: {response.returncode}")
+    return response.returncode == 0
 
 def start_server():
     """Startet den IMU-Server"""
