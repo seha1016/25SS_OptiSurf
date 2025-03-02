@@ -19,6 +19,8 @@ PORT = 12345
 server_running = False
 server_socket = None
 USE_ARDUINO = False  # Falls Arduino vorhanden: True setzen
+ARDUINO_CONNECTION = False
+ARDUINO_ERROR = False
 CONNECTION_TYPE = "ethernet"  # "serial" oder "ethernet"
 SERIAL_PORT = "COM5"
 BAUD_RATE = 115200
@@ -251,7 +253,7 @@ def ping_arduino():
 
 def start_server():
     """Startet den IMU-Server"""
-    global server_socket, server_running, USE_ARDUINO
+    global server_socket, server_running, USE_ARDUINO, ARDUINO_ERROR, ARDUINO_CONNECTION
 
     if not USE_ARDUINO:
         if not messagebox.askokcancel("Warnung", "Noch keine Verbindung zum Arduino. Möchten Sie trotzdem fortfahren?"):
@@ -259,6 +261,7 @@ def start_server():
     elif CONNECTION_TYPE == "ethernet":
         if not ping_arduino():
             USE_ARDUINO = False
+            ARDUINO_ERROR = True
             if not messagebox.askokcancel("Warnung", "Ping-Test zum Arduino fehlgeschlagen. Möchten Sie trotzdem fortfahren?"):
                 return
             else:
@@ -266,6 +269,7 @@ def start_server():
                 log_output.see(tk.END)  # Scrollt automatisch nach unten
         else:
             USE_ARDUINO = True
+            ARDUINO_ERROR = False
             messagebox.showinfo("Info", "Ping-Test zum Arduino erfolgreich. Server wird gestartet.")
 
     server_running = True
@@ -302,6 +306,12 @@ def start_server():
 
                     roll_filtered, pitch_filtered, yaw_filtered = process_imu_data(json_data)
                     calculate_actuator_positions(roll_filtered, pitch_filtered, yaw_filtered)
+
+                    if USE_ARDUINO and ARDUINO_ERROR:
+                        log_output.insert(tk.END, "⚠️ Fehler bei der Verbindung zum Arduino. Bitte erneut verbinden.\n")
+                        log_output.see(tk.END)
+                        ARDUINO_CONNECTION = False
+                        break
 
                 except ConnectionResetError:
                     break  # Falls der Client abrupt trennt
@@ -385,7 +395,7 @@ def close_application():
 
 def connect_to_arduino():
     """Verbindet zum Arduino basierend auf den GUI-Einstellungen"""
-    global arduino, USE_ARDUINO, CONNECTION_TYPE
+    global arduino, USE_ARDUINO, CONNECTION_TYPE, ARDUINO_CONNECTION, ARDUINO_ERROR
     CONNECTION_TYPE = connection_type_var.get()
     if CONNECTION_TYPE == "serial":
         try:
@@ -393,44 +403,73 @@ def connect_to_arduino():
             print("✅ Verbindung zum Arduino über Serial erfolgreich!")
             log_output.insert(tk.END, "✅ Verbindung zum Arduino über Serial erfolgreich!\n")
             USE_ARDUINO = True
+            ARDUINO_CONNECTION = True
+            ARDUINO_ERROR = False
         except:
             print("⚠️ Keine Verbindung zum Arduino über Serial! Stelle sicher, dass es angeschlossen ist.")
             log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino über Serial! Stelle sicher, dass es angeschlossen ist.\n")
             USE_ARDUINO = False
+            ARDUINO_CONNECTION = False
+            ARDUINO_ERROR = True
     elif CONNECTION_TYPE == "ethernet":
         try:
             arduino = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             arduino.settimeout(5)  # Setzt ein Zeitlimit von 5 Sekunden
             arduino.connect((ip_arduino_var.get(), int(port_arduino_var.get())))
-            #print("✅ Verbindung zum Arduino über Ethernet erfolgreich!")
+            print("✅ Verbindung zum Arduino über Ethernet erfolgreich!")
             log_output.insert(tk.END, "✅ Verbindung zum Arduino über Ethernet erfolgreich!\n")
             USE_ARDUINO = True
+            ARDUINO_CONNECTION = True
+            ARDUINO_ERROR = False
         except socket.timeout:
             print("⚠️ Verbindung zum Arduino über Ethernet fehlgeschlagen: Zeitlimit überschritten!")
             log_output.insert(tk.END, "⚠️ Verbindung zum Arduino über Ethernet fehlgeschlagen: Zeitlimit überschritten!\n")
             USE_ARDUINO = False
+            ARDUINO_CONNECTION = False
+            ARDUINO_ERROR = True
         except:
             print("⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.")
             log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.\n")
             USE_ARDUINO = False
+            ARDUINO_CONNECTION = False
+            ARDUINO_ERROR = True
     else:
         print("⚠️ Ungültiger Verbindungstyp zum Arduino. Bitte 'serial' oder 'ethernet' verwenden.")
         log_output.insert(tk.END, "⚠️ Ungültiger Verbindungstyp zum Arduino. Bitte 'serial' oder 'ethernet' verwenden.\n")
         USE_ARDUINO = False
+        ARDUINO_CONNECTION = False
+        ARDUINO_ERROR = True
     log_output.see(tk.END)  # Scrollt automatisch nach unten
 
 def update_connection_settings():
     """Aktualisiert die Verbindungseinstellungen basierend auf der Nutzereingabe"""
-    global SERIAL_PORT, BAUD_RATE, IP_ARDUINO, PORT_ARDUINO
+    global SERIAL_PORT, BAUD_RATE, IP_ARDUINO, PORT_ARDUINO, ARDUINO_CONNECTION
+    ARDUINO_CONNECTION = False
     if connection_type_var.get() == "serial":
         SERIAL_PORT = serial_port_var.get()
         BAUD_RATE = int(baud_rate_var.get())
-        log_output.insert(tk.END, f"🔄 Serial-Port auf {SERIAL_PORT} und Baud-Rate auf {BAUD_RATE} geändert.\n")
+        log_output.insert(tk.END, f"🔄 Serial-Port auf {SERIAL_PORT} und Baud-Rate auf {BAUD_RATE} geändert.\n")        
+        log_output.see(tk.END, "⚠️ Verbindung zum Arduino muss wieder hergestellt werden. Hierfür auf den Knopf 'Mit Arduino verbinden' klicken!\n")
     elif connection_type_var.get() == "ethernet":
         IP_ARDUINO = ip_arduino_var.get()
         PORT_ARDUINO = int(port_arduino_var.get())
-        log_output.insert(tk.END, f"🔄 IP auf {IP_ARDUINO} und Port auf {PORT_ARDUINO} geändert.\n")
+        log_output.insert(tk.END, f"🔄 IP auf {IP_ARDUINO} und Port auf {PORT_ARDUINO} geändert.\n")        
+        log_output.see(tk.END, "⚠️ Verbindung zum Arduino muss wieder hergestellt werden. Hierfür auf den Knopf 'Mit Arduino verbinden' klicken!\n")
     log_output.see(tk.END)  # Scrollt automatisch nach unten
+
+def update_status_led():
+    """Aktualisiert die Status-LED basierend auf dem Verbindungsstatus zum Arduino."""
+    global ARDUINO_CONNECTION, ARDUINO_ERROR
+    if not ARDUINO_ERROR:
+        if not ARDUINO_CONNECTION:
+            status_led_canvas.config(bg="yellow")
+        else:
+            if USE_ARDUINO and ping_arduino():
+                status_led_canvas.config(bg="green")
+            else:
+                status_led_canvas.config(bg="red")
+                ARDUINO_ERROR = True
+    root.after(1000, update_status_led)  # Aktualisiert die LED alle 1000 ms (1 Sekunde)
 
 # --------------------------- GUI-Setup ---------------------------
 root = tk.Tk()
@@ -497,6 +536,11 @@ update_connection_button.pack()
 connect_button = tk.Button(root, text="Mit Arduino verbinden", command=connect_to_arduino)
 connect_button.pack()
 
+# Status-LED
+tk.Label(root, text="Arduino-Verbindungsstatus:").pack()
+status_led_canvas = tk.Canvas(root, width=20, height=20, bg="yellow")
+status_led_canvas.pack()
+
 # Start/Stopp Buttons
 start_button = tk.Button(root, text="Server starten", command=start_server)
 start_button.pack()
@@ -530,6 +574,9 @@ canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
 
 # Matplotlib Echtzeit-Animation starten
 ani = FuncAnimation(fig, update_plot, interval=500)
+
+# Status-LED aktualisieren
+update_status_led()
 
 # GUI starten
 root.mainloop()
