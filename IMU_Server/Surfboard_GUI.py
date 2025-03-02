@@ -17,9 +17,12 @@ HOST = "0.0.0.0"
 PORT = 12345
 server_running = False
 server_socket = None
-USE_ARDUINO = False  # Falls Arduino vorhanden: True setzen
+USE_ARDUINO = True  # Falls Arduino vorhanden: True setzen
+CONNECTION_TYPE = "ethernet"  # "serial" oder "ethernet"
 SERIAL_PORT = "COM5"
 BAUD_RATE = 115200
+IP_ARDUINO = "192.168.178.35"
+PORT_ARDUINO = 12345
 
 # Standard-Winkellimit (in Grad)
 angle_limit_deg = 13
@@ -28,11 +31,23 @@ roll_data, pitch_data, yaw_data = [], [], []  # Daten für den Plot
 
 # Falls ein Arduino verbunden werden soll
 if USE_ARDUINO:
-    try:
-        arduino = serial.Serial(SERIAL_PORT, BAUD_RATE)
-        print("✅ Verbindung zum Arduino erfolgreich!")
-    except:
-        print("⚠️ Keine Verbindung zum Arduino! Stelle sicher, dass es angeschlossen ist.")
+    if CONNECTION_TYPE == "serial":
+        try:
+            arduino = serial.Serial(SERIAL_PORT, BAUD_RATE)
+            print("✅ Verbindung zum Arduino über Serial erfolgreich!")
+        except:
+            print("⚠️ Keine Verbindung zum Arduino über Serial! Stelle sicher, dass es angeschlossen ist.")
+            USE_ARDUINO = False
+    elif CONNECTION_TYPE == "ethernet":
+        try:
+            arduino = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            arduino.connect((IP_ARDUINO, PORT_ARDUINO))
+            print("✅ Verbindung zum Arduino über Ethernet erfolgreich!")
+        except:
+            print("⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.")
+            USE_ARDUINO = False
+    else:
+        print("⚠️ Ungültiger Verbindungstyp zum Arduino. Bitte 'serial' oder 'ethernet' verwenden.")
         USE_ARDUINO = False
 
 # Konstanten für die Berechnung der Motorpositionen
@@ -230,7 +245,10 @@ def send_to_arduino(motors):
     if USE_ARDUINO:
         try:
             data_string = f"a,{motors[0]},{motors[1]},{motors[2]},{motors[3]},z\n" # motors 0-2: LINAK, 3: Cubemars
-            arduino.write(data_string.encode())
+            if CONNECTION_TYPE == "serial":
+                arduino.write(data_string.encode())
+            elif CONNECTION_TYPE == "ethernet":
+                arduino.sendall(data_string.encode())
             print(f"📡 Gesendet an Arduino: {data_string}")
             log_output.see(tk.END)  # Scrollt automatisch nach unten
         except:
@@ -395,7 +413,7 @@ stop_button.pack()
 clear_button = tk.Button(root, text="Log leeren", command=clear_log)
 clear_button.pack()
 
-close_button = tk.Button(root, text="Beenden", command=close_application, bg="red", fg="white")
+close_button = tk.Button(root, text="Beenden", bg="red", fg="white", command=close_application)
 close_button.pack()
 
 # Textfeld für aktuelle IMU-Werte
