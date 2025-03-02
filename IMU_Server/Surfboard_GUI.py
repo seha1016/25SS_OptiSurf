@@ -11,6 +11,7 @@ import numpy as np
 import serial
 import math
 from datetime import datetime, timezone
+import os
 
 # --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
@@ -245,13 +246,30 @@ def get_local_ip():
     return socket.gethostbyname(socket.gethostname())
 
 # --------------------------- GUI-Funktionen ---------------------------
+def ping_arduino():
+    """Führt einen Ping-Test zum Arduino durch und gibt das Ergebnis zurück."""
+    response = os.system(f"ping -n 1 {IP_ARDUINO}")
+    print(f"Antwort des Ping-Tests: {response}")
+    return response == 0
+
 def start_server():
     """Startet den IMU-Server"""
-    global server_socket, server_running
+    global server_socket, server_running, USE_ARDUINO
 
     if not USE_ARDUINO:
         if not messagebox.askokcancel("Warnung", "Noch keine Verbindung zum Arduino. Möchten Sie trotzdem fortfahren?"):
             return
+    elif CONNECTION_TYPE == "ethernet":
+        if not ping_arduino():
+            USE_ARDUINO = False
+            if not messagebox.askokcancel("Warnung", "Ping-Test zum Arduino fehlgeschlagen. Möchten Sie trotzdem fortfahren?"):
+                return
+            else:
+                log_output.insert(tk.END, "⚠️ Ping-Test zum Arduino fehlgeschlagen. Fortfahren ohne Arduino-Verbindung.\n")
+                log_output.see(tk.END)  # Scrollt automatisch nach unten
+        else:
+            USE_ARDUINO = True
+            messagebox.showinfo("Info", "Ping-Test zum Arduino erfolgreich. Server wird gestartet.")
 
     server_running = True
 
@@ -387,7 +405,7 @@ def connect_to_arduino():
             arduino = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             arduino.settimeout(5)  # Setzt ein Zeitlimit von 5 Sekunden
             arduino.connect((ip_arduino_var.get(), int(port_arduino_var.get())))
-            print("✅ Verbindung zum Arduino über Ethernet erfolgreich!")
+            #print("✅ Verbindung zum Arduino über Ethernet erfolgreich!")
             log_output.insert(tk.END, "✅ Verbindung zum Arduino über Ethernet erfolgreich!\n")
             USE_ARDUINO = True
         except socket.timeout:
