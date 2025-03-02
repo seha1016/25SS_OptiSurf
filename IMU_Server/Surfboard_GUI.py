@@ -17,7 +17,7 @@ HOST = "0.0.0.0"
 PORT = 12345
 server_running = False
 server_socket = None
-USE_ARDUINO = True  # Falls Arduino vorhanden: True setzen
+USE_ARDUINO = False  # Falls Arduino vorhanden: True setzen
 CONNECTION_TYPE = "ethernet"  # "serial" oder "ethernet"
 SERIAL_PORT = "COM5"
 BAUD_RATE = 115200
@@ -28,27 +28,6 @@ PORT_ARDUINO = 12345
 angle_limit_deg = 13
 
 roll_data, pitch_data, yaw_data = [], [], []  # Daten für den Plot
-
-# Falls ein Arduino verbunden werden soll
-if USE_ARDUINO:
-    if CONNECTION_TYPE == "serial":
-        try:
-            arduino = serial.Serial(SERIAL_PORT, BAUD_RATE)
-            print("✅ Verbindung zum Arduino über Serial erfolgreich!")
-        except:
-            print("⚠️ Keine Verbindung zum Arduino über Serial! Stelle sicher, dass es angeschlossen ist.")
-            USE_ARDUINO = False
-    elif CONNECTION_TYPE == "ethernet":
-        try:
-            arduino = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            arduino.connect((IP_ARDUINO, PORT_ARDUINO))
-            print("✅ Verbindung zum Arduino über Ethernet erfolgreich!")
-        except:
-            print("⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.")
-            USE_ARDUINO = False
-    else:
-        print("⚠️ Ungültiger Verbindungstyp zum Arduino. Bitte 'serial' oder 'ethernet' verwenden.")
-        USE_ARDUINO = False
 
 # Konstanten für die Berechnung der Motorpositionen
 # Geometrische Parameter (in mm)
@@ -123,7 +102,7 @@ def process_imu_data(json_data):
         return roll_filtered, pitch_filtered, yaw_filtered
 
     except json.JSONDecodeError:
-        print(f"❌ Fehler beim Dekodieren der JSON-Daten von {convert_timestamp(timestamp)}.")
+        print(f"❌ Fehler beim Dekodieren der JSON-Daten.")
         log_output.see(tk.END)  # Scrollt automatisch nach unten
         return None, None, None
     
@@ -269,6 +248,11 @@ def get_local_ip():
 def start_server():
     """Startet den IMU-Server"""
     global server_socket, server_running
+
+    if not USE_ARDUINO:
+        if not messagebox.askokcancel("Warnung", "Noch keine Verbindung zum Arduino. Möchten Sie trotzdem fortfahren?"):
+            return
+
     server_running = True
 
     server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -443,7 +427,7 @@ port_arduino_var = tk.StringVar(value=str(PORT_ARDUINO))
 tk.Label(root, text=f"Server-IP: {get_local_ip()}").pack()
 
 # Winkellimit-Einstellung
-tk.Label(root, text="Winkellimit (°):").pack()
+tk.Label(root, text="Winkellimit der Kippung (°):").pack()
 angle_limit_entry = tk.Entry(root)
 angle_limit_entry.insert(0, str(angle_limit_deg))
 angle_limit_entry.pack()
@@ -514,6 +498,10 @@ imu_label.pack()
 # Log-Fenster
 log_output = scrolledtext.ScrolledText(root, height=10, width=150)
 log_output.pack()
+
+# Initiale Meldung im Ausgabefenster
+log_output.insert(tk.END, "⚠️ Noch keine Verbindung zum Arduino. Bitte verbinden Sie sich über den entsprechenden Button.\n")
+log_output.see(tk.END)  # Scrollt automatisch nach unten
 
 # --------------------------- Matplotlib in Tkinter integrieren ---------------------------
 fig, ax = plt.subplots(figsize=(7, 4))  # Statt (5, 3)
