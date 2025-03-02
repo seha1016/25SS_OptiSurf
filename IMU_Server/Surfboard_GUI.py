@@ -123,9 +123,9 @@ def process_imu_data(json_data):
         return roll_filtered, pitch_filtered, yaw_filtered
 
     except json.JSONDecodeError:
-        print("❌ Fehler beim Dekodieren der JSON-Daten")
+        print(f"❌ Fehler beim Dekodieren der JSON-Daten von {convert_timestamp(timestamp)}.")
         log_output.see(tk.END)  # Scrollt automatisch nach unten
-        return None
+        return None, None, None
     
 # --------------------- Hilfsfunktionen für die Motorberechnung ---------------------
 def float_to_uint(x, x_min, x_max, bits):
@@ -160,6 +160,11 @@ def calculate_actuator_positions(roll, pitch, yaw):
          - 'LINAK_1', 'LINAK_2', 'LINAK_3': Stellwerte (in den gleichen Einheiten wie im Arduino, bspw. 10*(Länge - L_init))
          - 'Cubemars': Umgerechneter Wert des yaw (als uint16) gemäß den Grenzen P_MIN und P_MAX.
     """
+
+    if roll is None or pitch is None or yaw is None:
+        print("⚠️ Fehler bei der Berechnung der Motorpositionen: Keine gültigen Winkelwerte") 
+        return None, None, None, None
+    
     # Die Arduino-Variablen entsprechen:
     # roll -> angle_x, pitch -> angle_y, yaw -> angle_z
     angle_x = roll
@@ -295,6 +300,7 @@ def start_server():
                     json_data = client_socket.recv(1024).decode("utf-8")
                     if not json_data:
                         break
+
                     roll_filtered, pitch_filtered, yaw_filtered = process_imu_data(json_data)
                     calculate_actuator_positions(roll_filtered, pitch_filtered, yaw_filtered)
 
@@ -378,9 +384,60 @@ def close_application():
         root.quit()  # Beendet das Tkinter-Event-Loop
         root.destroy()  # Schließt das Fenster und entfernt es aus dem Task-Manager
 
+def connect_to_arduino():
+    """Verbindet zum Arduino basierend auf den GUI-Einstellungen"""
+    global arduino, USE_ARDUINO, CONNECTION_TYPE
+    CONNECTION_TYPE = connection_type_var.get()
+    if CONNECTION_TYPE == "serial":
+        try:
+            arduino = serial.Serial(serial_port_var.get(), int(baud_rate_var.get()))
+            print("✅ Verbindung zum Arduino über Serial erfolgreich!")
+            log_output.insert(tk.END, "✅ Verbindung zum Arduino über Serial erfolgreich!\n")
+            USE_ARDUINO = True
+        except:
+            print("⚠️ Keine Verbindung zum Arduino über Serial! Stelle sicher, dass es angeschlossen ist.")
+            log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino über Serial! Stelle sicher, dass es angeschlossen ist.\n")
+            USE_ARDUINO = False
+    elif CONNECTION_TYPE == "ethernet":
+        try:
+            arduino = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            arduino.connect((ip_arduino_var.get(), int(port_arduino_var.get())))
+            print("✅ Verbindung zum Arduino über Ethernet erfolgreich!")
+            log_output.insert(tk.END, "✅ Verbindung zum Arduino über Ethernet erfolgreich!\n")
+            USE_ARDUINO = True
+        except:
+            print("⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.")
+            log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.\n")
+            USE_ARDUINO = False
+    else:
+        print("⚠️ Ungültiger Verbindungstyp zum Arduino. Bitte 'serial' oder 'ethernet' verwenden.")
+        log_output.insert(tk.END, "⚠️ Ungültiger Verbindungstyp zum Arduino. Bitte 'serial' oder 'ethernet' verwenden.\n")
+        USE_ARDUINO = False
+    log_output.see(tk.END)  # Scrollt automatisch nach unten
+
+def update_connection_settings():
+    """Aktualisiert die Verbindungseinstellungen basierend auf der Nutzereingabe"""
+    global SERIAL_PORT, BAUD_RATE, IP_ARDUINO, PORT_ARDUINO
+    if connection_type_var.get() == "serial":
+        SERIAL_PORT = serial_port_var.get()
+        BAUD_RATE = int(baud_rate_var.get())
+        log_output.insert(tk.END, f"🔄 Serial-Port auf {SERIAL_PORT} und Baud-Rate auf {BAUD_RATE} geändert.\n")
+    elif connection_type_var.get() == "ethernet":
+        IP_ARDUINO = ip_arduino_var.get()
+        PORT_ARDUINO = int(port_arduino_var.get())
+        log_output.insert(tk.END, f"🔄 IP auf {IP_ARDUINO} und Port auf {PORT_ARDUINO} geändert.\n")
+    log_output.see(tk.END)  # Scrollt automatisch nach unten
+
 # --------------------------- GUI-Setup ---------------------------
 root = tk.Tk()
 root.title("IMU Server")
+
+# Globale Variablen für die GUI-Eingaben
+connection_type_var = tk.StringVar(value="serial")
+serial_port_var = tk.StringVar(value=SERIAL_PORT)
+baud_rate_var = tk.StringVar(value=str(BAUD_RATE))
+ip_arduino_var = tk.StringVar(value=IP_ARDUINO)
+port_arduino_var = tk.StringVar(value=str(PORT_ARDUINO))
 
 # IP-Adresse anzeigen
 tk.Label(root, text=f"Server-IP: {get_local_ip()}").pack()
@@ -402,6 +459,39 @@ port_entry.pack()
 
 update_button = tk.Button(root, text="Port aktualisieren", command=update_port)
 update_button.pack()
+
+# Verbindungstyp auswählen
+tk.Label(root, text="Verbindungstyp:").pack()
+connection_type_menu = tk.OptionMenu(root, connection_type_var, "serial", "ethernet")
+connection_type_menu.pack()
+
+# Verbindungseinstellungen für Serial
+serial_frame = tk.Frame(root)
+tk.Label(serial_frame, text="Serial Port:").pack()
+serial_port_entry = tk.Entry(serial_frame, textvariable=serial_port_var)
+serial_port_entry.pack()
+tk.Label(serial_frame, text="Baud Rate:").pack()
+baud_rate_entry = tk.Entry(serial_frame, textvariable=baud_rate_var)
+baud_rate_entry.pack()
+serial_frame.pack()
+
+# Verbindungseinstellungen für Ethernet
+ethernet_frame = tk.Frame(root)
+tk.Label(ethernet_frame, text="IP-Adresse:").pack()
+ip_arduino_entry = tk.Entry(ethernet_frame, textvariable=ip_arduino_var)
+ip_arduino_entry.pack()
+tk.Label(ethernet_frame, text="Port:").pack()
+port_arduino_entry = tk.Entry(ethernet_frame, textvariable=port_arduino_var)
+port_arduino_entry.pack()
+ethernet_frame.pack()
+
+# Aktualisierungsbutton für Verbindungseinstellungen
+update_connection_button = tk.Button(root, text="Verbindungseinstellungen aktualisieren", command=update_connection_settings)
+update_connection_button.pack()
+
+# Button zum Verbinden mit Arduino
+connect_button = tk.Button(root, text="Mit Arduino verbinden", command=connect_to_arduino)
+connect_button.pack()
 
 # Start/Stopp Buttons
 start_button = tk.Button(root, text="Server starten", command=start_server)
