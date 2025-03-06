@@ -12,6 +12,7 @@ import serial
 import math
 from datetime import datetime, timezone
 import subprocess
+import requests
 
 # --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
@@ -26,6 +27,7 @@ SERIAL_PORT = "COM5"
 BAUD_RATE = 115200
 IP_ARDUINO = "192.168.178.35"
 PORT_ARDUINO = 12345
+URL_SEND = True
 
 # Standard-Winkellimit (in Grad)
 angle_limit_deg = 13
@@ -224,6 +226,14 @@ def calculate_actuator_positions(roll, pitch, yaw):
     return linak_out_1, linak_out_2, linak_out_3, p_des_int
 
 # --------------------------- Arduino Steuerung ---------------------------
+def send_data_via_url(values):
+    url = f"http://{IP_ARDUINO}/update?data=" + ",".join(map(str, values))
+    try:
+        response = requests.get(url, timeout=5)
+        print("📡 Antwort vom Arduino:", response.text)
+    except requests.RequestException as e:
+        print("⚠️ Fehler beim Senden der Daten:", e)
+
 def send_to_arduino(motors):
     """Sendet berechnete Motorstellungen an den Arduino"""
     if USE_ARDUINO:
@@ -232,7 +242,10 @@ def send_to_arduino(motors):
             if CONNECTION_TYPE == "serial":
                 arduino.write(data_string.encode())
             elif CONNECTION_TYPE == "ethernet":
-                arduino.sendall(data_string.encode())
+                if URL_SEND:
+                    send_data_via_url([0] + motors + [0]) # a und z immer null
+                else:
+                    arduino.sendall(data_string.encode())
             print(f"📡 Gesendet an Arduino: {data_string}")
             log_output.see(tk.END)  # Scrollt automatisch nach unten
         except:
