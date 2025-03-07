@@ -25,9 +25,10 @@ ARDUINO_ERROR = False
 CONNECTION_TYPE = "ethernet"  # "serial" oder "ethernet"
 SERIAL_PORT = "COM5"
 BAUD_RATE = 115200
-IP_ARDUINO = "192.168.178.35"
-PORT_ARDUINO = 12345
+IP_ARDUINO = "192.168.0.123"
+PORT_ARDUINO = 80
 URL_SEND = True
+TIMESTAMP = 0
 
 # Standard-Winkellimit (in Grad)
 angle_limit_deg = 13
@@ -43,8 +44,11 @@ MpP    = 650.0   # Radius der Podestbasis
 L_init = 533.0   # Anfangslänge der Aktuatoren
 
 # Parameter für den Cubemars-Aktor (Winkelbereich in Grad)
-P_MIN_DEG = -12.5
-P_MAX_DEG = 12.5
+P_MIN_DEG = 0.0 # in °
+P_MAX_DEG = 360.0 # in °
+V_MIN = -8.0 # in °/s
+V_MAX = 8.0 # in °/s
+P_ALT = [0.0, 1740761935209] # 2. Wert ist timestamp, diesen NICHT ändern!
 
 # Umrechnung in Radiant
 P_MIN = P_MIN_DEG / 180.0 * math.pi
@@ -70,6 +74,7 @@ def complementary_filter(acc_angle, gyro_rate, dt, alpha=0.98):
 # --------------------------- IMU-Datenverarbeitung ---------------------------
 def process_imu_data(json_data):
     """Verarbeitet IMU-Daten und berechnet die Orientierung."""
+    global TIMESTAMP
     try:
         imu_data = json.loads(json_data)
 
@@ -78,8 +83,8 @@ def process_imu_data(json_data):
         gyro = imu_data.get("lsm6dso lsm6dso gyroscope", [0, 0, 0])
         orientation = imu_data.get("orientation sensor", [0, 0, 0])
 
-        timestamp = imu_data.get("Timestamp", "Keine Zeitangabe")
-        log_output.insert(tk.END, f"Empfangene IMU-Daten um {convert_timestamp(timestamp)}: \n")
+        TIMESTAMP = imu_data.get("Timestamp", "Keine Zeitangabe")
+        log_output.insert(tk.END, f"Empfangene IMU-Daten um {convert_timestamp(TIMESTAMP)}: \n")
         log_output.insert(tk.END, f"Beschleunigung: {acceleration}\n")
         log_output.insert(tk.END, f"Gyroskop: {gyro}\n")
         log_output.insert(tk.END, f"Orientierung: {orientation}\n")
@@ -141,10 +146,11 @@ def calculate_actuator_positions(roll, pitch, yaw):
          - 'LINAK_1', 'LINAK_2', 'LINAK_3': Stellwerte (in den gleichen Einheiten wie im Arduino, bspw. 10*(Länge - L_init))
          - 'Cubemars': Umgerechneter Wert des yaw (als uint16) gemäß den Grenzen P_MIN und P_MAX.
     """
+    global P_ALT, TIMESTAMP
 
     if roll is None or pitch is None or yaw is None:
         print("⚠️ Fehler bei der Berechnung der Motorpositionen: Keine gültigen Winkelwerte") 
-        return None, None, None, None
+        return None, None, None, None, None
     
     # Die Arduino-Variablen entsprechen:
     # roll -> angle_x, pitch -> angle_y, yaw -> angle_z
@@ -213,17 +219,34 @@ def calculate_actuator_positions(roll, pitch, yaw):
     linak_out_3 = max(min(linak_out_3, 2500), 0)
 
     # Für den Cubemars-Aktor wird der yaw-Wert (angle_z) genutzt, begrenzt auf [P_MIN, P_MAX]
-    p_des    = max(min(angle_z, P_MAX), P_MIN)
+    p_des = angle_z
     p_des_int = float_to_uint(p_des, P_MIN, P_MAX, 16)
+
+    # Geschwindigkeit des Cubemars-Aktors berechnen (Ableitung von p_des betrachtet im Einheitskreis,
+    # um damit Wechsel von 0° zu 360° um umgekehrt verarbeiten zu können)
+    if P_ALT[1] == 1740761935209: # Überspringen des ersten Wertes
+        v_des = 0.0
+    elif P_ALT[1] == TIMESTAMP:  # Falls zwei gleiche Zeitstempel auftreten, wird die Geschwindigkeit auf 0 gesetzt
+                                # Null-Division vermeiden
+        v_des = 0.0
+    else:
+        v_des = (np.rad2deg(p_des) - np.rad2deg(P_ALT[0])) / ((TIMESTAMP - P_ALT[1]) / 1000)  # Winkeländerung in ° pro Sekunde        
+        v_des = max(min(v_des, V_MAX), V_MIN)
+
+    v_des_int = float_to_uint(v_des, V_MIN, V_MAX, 12)
+
+    # Speichern des aktuellen Winkels und Timestamp für die nächste Iteration
+    P_ALT[0] = p_des
+    P_ALT[1] = TIMESTAMP
     
     # GUI aktualisieren
-    update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, np.rad2deg(p_des))
+    update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, np.rad2deg(p_des), v_des)
 
     # Daten an Arduino senden
     if USE_ARDUINO:
-        send_to_arduino([int(linak_out_1), int(linak_out_2), int(linak_out_3), int(p_des_int)])
+        send_to_arduino([int(linak_out_1), int(linak_out_2), int(linak_out_3), int(p_des_int), int(v_des_int)])
 
-    return linak_out_1, linak_out_2, linak_out_3, p_des_int
+    return linak_out_1, linak_out_2, linak_out_3, p_des_int, v_des_int
 
 # --------------------------- Arduino Steuerung ---------------------------
 def send_data_via_url(values):
@@ -238,7 +261,7 @@ def send_to_arduino(motors):
     """Sendet berechnete Motorstellungen an den Arduino"""
     if USE_ARDUINO:
         try:
-            data_string = f"a,{motors[0]},{motors[1]},{motors[2]},{motors[3]},z\n" # motors 0-2: LINAK, 3: Cubemars
+            data_string = f"a,{motors[0]},{motors[1]},{motors[2]},{motors[3]},{motors[4]},z\n" # motors 0-2: LINAK, 3-4: Cubemars Winkel und Geschwindigkeit
             if CONNECTION_TYPE == "serial":
                 arduino.write(data_string.encode())
             elif CONNECTION_TYPE == "ethernet":
@@ -350,9 +373,19 @@ def stop_server():
     log_output.insert(tk.END, "🚫 Server gestoppt.\n")
     log_output.see(tk.END)  # Scrollt automatisch nach unten
 
-def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des):
+def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des, v_des):
     """Aktualisiert das GUI-Textfeld mit den aktuellen Werten und den Plot"""
-    imu_text.set(f"Roll: {np.rad2deg(roll):.2f}°\nPitch: {np.rad2deg(pitch):.2f}°\nYaw: {np.rad2deg(yaw):.2f}°\n\n1. LINAK: {linak_out_1:.2f} mm\n2. LINAK: {linak_out_2:.2f} mm\n3. LINAK: {linak_out_3:.2f} mm\nCubemars: {p_des:.2f}°")
+    global TIMESTAMP
+    imu_text.set(
+        f"Roll: {np.rad2deg(roll):.2f}°\n"
+        f"Pitch: {np.rad2deg(pitch):.2f}°\n"
+        f"Yaw: {np.rad2deg(yaw):.2f}°\n"
+        f"1. LINAK: {linak_out_1:.2f} mm\n"
+        f"2. LINAK: {linak_out_2:.2f} mm\n"
+        f"3. LINAK: {linak_out_3:.2f} mm\n"
+        f"Cubemars Winkel: {p_des:.2f}°\n"
+        f"Cubemars Geschwindigkeit: {v_des:.3f}°/s\n"
+        )
 
     # Daten für den Plot aktualisieren
     if len(roll_data) > 100:
