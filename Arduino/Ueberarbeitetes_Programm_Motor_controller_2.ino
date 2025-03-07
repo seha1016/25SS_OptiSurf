@@ -6,11 +6,11 @@
 
 // Definition Ethernet
 byte mac[] = { 0xDE, 0xAD, 0xBE, 0xEF, 0xFE, 0xED };
-IPAddress ip(192, 168, 1, 100);
+IPAddress ip(192, 168, 0, 123);
 EthernetServer server(80);
 
 //Dummys
-int a, z, drehmotor = 0;
+int a, z = 0;
 
 /*
 CAN-Messages:
@@ -32,21 +32,16 @@ For angles (-13,10,90): a-2268,1745,15708,4,5,6,7z
     struct can_frame LINAK_Answer;
     struct can_frame LINAK_Stop;
     struct can_frame Cube__des_pos;
-    struct can_frame Cube__start_pos;
     struct can_frame Cube_enter_motor;
     struct can_frame Cube_exit_motor;
     struct can_frame Cube_set_origin;
-    struct can_frame 
 ;
     struct can_frame canMsg;
-    struct can_frame canMsg_des;
   byte can_wait_time = 5; //Small waiting times to save correct sending of messages
 
 
 /// Cubemars Settings
   // Value Limits regarding CubeMars recommendation
-    float P_MIN= -12.5f;
-    float P_MAX= 12.5f;
     float V_MIN= -8;
     float V_MAX= 8;
     float KP_MIN= 0;
@@ -57,7 +52,6 @@ For angles (-13,10,90): a-2268,1745,15708,4,5,6,7z
     float T_MAX= 144;
 
   // Variables
-    int p_in;
     int v_in; 
     int kp_in;
     int kd_in;
@@ -70,7 +64,7 @@ For angles (-13,10,90): a-2268,1745,15708,4,5,6,7z
     float t_des;
     
      unsigned int p_des_int;
-     unsigned int v_des_int; 
+     signed int v_des_int;
      unsigned int kp_des_int;
      unsigned int kd_des_int;
      unsigned int t_des_int;
@@ -190,17 +184,6 @@ void setup() {
   Cube_set_origin.data[5] = 0xFF;
   Cube_set_origin.data[6] = 0xFF;
   Cube_set_origin.data[7] = 0xFE;
-
-  //    Cube_set_origin.can_id  = 0x02;
-  //    Cube_set_origin.can_dlc = 8;
-  //    Cube_set_origin.data[0] = 0x7F;
-  //    Cube_set_origin.data[1] = 0xFF;
-  //    Cube_set_origin.data[2] = 0x7F;
-  //    Cube_set_origin.data[3] = 0xF0;
-  //    Cube_set_origin.data[4] = 0xF5;
-  //    Cube_set_origin.data[5] = 0x33;
-  //    Cube_set_origin.data[6] = 0x37;
-  //    Cube_set_origin.data[7] = 0xFF;
   
   Cube_exit_motor.can_id  = 0x02;
   Cube_exit_motor.can_dlc = 8;
@@ -264,36 +247,9 @@ void loop() {
 
       client.stop();
     }
-//    p_des =  0.0;
-//    Serial.println(p_des);
-//    v_des = 0;//constrain(v_in, V_MIN, V_MAX); 
-//    kp_des = 30;//constrain(kp_in, KP_MIN, KP_MAX); 
-//    kd_des = 1;//constrain(kd_in, KD_MIN, KD_MAX); 
-//    t_des = 0;//constrain(t_in, T_MIN, T_MAX);
-//    p_des_int = float_to_uint(p_des, P_MIN, P_MAX, 16);   
-//    Serial.println(p_des_int);      
-//    v_des_int = float_to_uint(v_des, V_MIN, V_MAX, 12);
-//    kp_des_int = float_to_uint(kp_des, KP_MIN, KP_MAX, 12);
-//    kd_des_int = float_to_uint(kd_des, KD_MIN, KD_MAX, 12);
-//    t_des_int = float_to_uint(t_des, T_MIN, T_MAX, 12);        
-//    Cube__start_pos.can_id  = 0x02;
-//    Cube__start_pos.can_dlc = 8;
-//    Cube__start_pos.data[0] = p_des_int >> 8; 
-//    Cube__start_pos.data[1] = p_des_int & 0xFF;
-//    Cube__start_pos.data[2] = v_des_int >> 4;
-//    Cube__start_pos.data[3] = ((v_des_int &0xF) << 4) | (kp_des_int >> 8);
-//    Cube__start_pos.data[4] = kp_des_int &0xFF;
-//    Cube__start_pos.data[5] = kd_des_int >> 4;
-//    Cube__start_pos.data[6] = 0X37;//((kd_des_int &0xF) << 4) | (kp_des_int >> 8);
-//    Cube__start_pos.data[7] = 0XFF;//t_des_int &0xFF;
-//
-//
-//mcp2515_CUBE.sendMessage(&Cube__start_pos);
 
-
-//Serial.println("new");
-//  
-//  //Check for CAN message and save to global parameters
+ 
+  //  //Check for CAN message and save to global parameters
   LINAK_Unpack_CAN_reply();
   
   //Check for new serial message. If received, start main parts of the program
@@ -328,7 +284,8 @@ void parseRequest(String request) {
   Serial.print("LINAK_out_1: "); Serial.println(LINAK_out_1);
   Serial.print("LINAK_out_2: "); Serial.println(LINAK_out_2);
   Serial.print("LINAK_out_3: "); Serial.println(LINAK_out_3);
-  Serial.print("drehmotor: "); Serial.println(drehmotor);
+  Serial.print("Winkel Drehmotor: "); Serial.println(p_des_int);
+  Serial.print("Speed Drehmotor: "); Serial.println(v_des_int);
   Serial.print("z: "); Serial.println(z);
 }
 
@@ -354,7 +311,11 @@ void splitValues(String data) {
   start = commaIndex + 1;
 
   commaIndex = data.indexOf(',', start);
-  drehmotor = data.substring(start, commaIndex).toInt();
+  p_des_int = data.substring(start, commaIndex).toInt();
+  start = commaIndex + 1;
+
+  commaIndex = data.indexOf(',', start);
+  v_des_int = data.substring(start, commaIndex).toInt();
   start = commaIndex + 1;
 
   z = data.substring(start).toInt();
@@ -489,15 +450,6 @@ void LINAK_Pack_CAN(){
     LINAK_Order.data[1] = (LINAK_out_3 >> 8);
     mcp2515_LIN.sendMessage(&LINAK_Order);
   }
-  //Control sent values
-    /*
-    Serial.print("Set values sent to LINAKS: ");
-    Serial.print(LINAK_out_1);
-    Serial.print(" | ");
-    Serial.print(LINAK_out_2);
-    Serial.print(" | ");
-    Serial.println(LINAK_out_3);
-    */
 }
 
 //// Cubemars actor
@@ -523,17 +475,14 @@ void Cubemars_Start(){
 //Pack and send CAN-Message
 void Cubemars_Send_CAN(){
   /// limit data to be within bounds ///
-  p_des =  constrain(angle_z_rad, P_MIN, P_MAX); //Hier war vorher noch ein angle_z_in// Evtl. muss der Winkel auf den passenden Wertebereich erweitert werden
-  Serial.println(p_des);
-  Serial.println(angle_z_rad);
   v_des = 0;      //constrain(v_in, V_MIN, V_MAX); 
   kp_des = 30;    //constrain(kp_in, KP_MIN, KP_MAX); 
   kd_des = 3;     //constrain(kd_in, KD_MIN, KD_MAX); 
   t_des = 0;      //constrain(t_in, T_MIN, T_MAX);
 
   /// convert floats to unsigned ints ///
-  p_des_int = float_to_uint(p_des, P_MIN, P_MAX, 16);         
-  v_des_int = float_to_uint(v_des, V_MIN, V_MAX, 12);
+  p_des_int = p_des_int;        
+  v_des_int = v_des_int;
   kp_des_int = float_to_uint(kp_des, KP_MIN, KP_MAX, 12);
   kd_des_int = float_to_uint(kd_des, KD_MIN, KD_MAX, 12);
   t_des_int = float_to_uint(t_des, T_MIN, T_MAX, 12);
