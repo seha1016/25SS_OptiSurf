@@ -578,7 +578,7 @@ separator_length = 80
 
 # Globale Variablen
 root = tk.Tk()
-root.title("IMU Server für Surfboard-Simulator")
+root.title("IMU Server Surfboard-Simulator")
 root.geometry("1600x800")
 
 # Konfiguriere das Grid des Hauptfensters
@@ -669,8 +669,20 @@ connect_button.pack(pady=2)
 
 # Status-LED
 tk.Label(control_frame_1, text="Arduino-Verbindungsstatus:").pack(pady=2)
-status_led_canvas = tk.Canvas(control_frame_1, width=20, height=20, bg="yellow")
+tk.Label(control_frame_1, text="Grün: Verbunden, Gelb: Verbindung wird hergestellt, Rot: Fehler").pack(pady=2)
+status_led_canvas = tk.Canvas(control_frame_1, width=30, height=30, bg="yellow")
 status_led_canvas.pack(pady=2)
+
+# Trennstrich
+separator4 = tk.Label(control_frame_1, text="_" * separator_length)
+separator4.pack(pady=2)
+
+# Informationen zur Anwendung
+tk.Label(control_frame_1, text="IMU Server Surfboard-Simulator v1.0 ©", font=("Arial", 12)).pack(pady=2)
+tk.Label(control_frame_1, text="Sommersemester 2025", font=("Arial", 10)).pack(pady=2)
+tk.Label(control_frame_1, text="Alle Rechte vorbehalten.", font=("Arial", 10)).pack(pady=2)
+tk.Label(control_frame_1, text="Für den Einsatz in der Forschung und Lehre.", font=("Arial", 10)).pack(pady=2)
+tk.Label(control_frame_1, text="Bitte beachten Sie die Sicherheitsvorkehrungen.", font=("Arial", 10)).pack(pady=2)
 
 # --- Widgtes für die Steuerungselemente der Steuerung des Surfboard-Simulators ---
 # Steuerungstitel
@@ -678,12 +690,13 @@ tk.Label(control_frame_2, text="Steuerung des Surfboard-Simulators", font=("Aria
 
 # Grundposition anfahren
 tk.Label(control_frame_2, text="Grundposition werden alle LINAKs auf 0 mm gestellt.").pack(pady=2)
+tk.Label(control_frame_2, text="Grundposition wird der Cubemars auf 0° gestellt.").pack(pady=2)
 drive_to_zero_button = tk.Button(control_frame_2, text="Grundposition anfahren", command=drive_to_zero)
 drive_to_zero_button.pack(pady=2)
 
 # Trennstrich
-separator4 = tk.Label(control_frame_2, text="_" * separator_length)
-separator4.pack(pady=2)
+separator5 = tk.Label(control_frame_2, text="_" * separator_length)
+separator5.pack(pady=2)
 
 # Winkellimit-Einstellung
 tk.Label(control_frame_2, text="Winkellimit der Kippung (°):").pack(pady=2)
@@ -695,8 +708,8 @@ update_angle_button = tk.Button(control_frame_2, text="Winkellimit aktualisieren
 update_angle_button.pack(pady=2)
 
 # Trennstrich
-separator5 = tk.Label(control_frame_2, text="_" * separator_length)
-separator5.pack(pady=2)
+separator6 = tk.Label(control_frame_2, text="_" * separator_length)
+separator6.pack(pady=2)
 
 # Start/Stopp Buttons
 start_button = tk.Button(control_frame_2, text="Server starten", command=start_server)
