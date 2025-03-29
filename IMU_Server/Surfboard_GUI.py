@@ -13,6 +13,7 @@ import math
 from datetime import datetime, timezone
 import subprocess
 import requests
+import traceback
 
 # --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
@@ -112,7 +113,10 @@ def process_imu_data(json_data):
         print(f"❌ Fehler beim Dekodieren der JSON-Daten.")
         log_output.see(tk.END)  # Scrollt automatisch nach unten
         return None, None, None
-    
+    except Exception as e:
+        handle_error(e)
+        return None, None, None
+
 # --------------------- Hilfsfunktionen für die Motorberechnung ---------------------
 def float_to_uint(x, x_min, x_max, bits):
     """
@@ -152,101 +156,105 @@ def calculate_actuator_positions(roll, pitch, yaw):
         print("⚠️ Fehler bei der Berechnung der Motorpositionen: Keine gültigen Winkelwerte") 
         return None, None, None, None, None
     
-    # Die Arduino-Variablen entsprechen:
-    # roll -> angle_x, pitch -> angle_y, yaw -> angle_z
-    angle_x = roll
-    angle_y = pitch
-    angle_z = yaw
+    try:
+        # Die Arduino-Variablen entsprechen:
+        # roll -> angle_x, pitch -> angle_y, yaw -> angle_z
+        angle_x = roll
+        angle_y = pitch
+        angle_z = yaw
 
-    # Transformation der roll- und pitch-Winkel relativ zur yaw-Achse
-    angle_x_trans = angle_x * math.cos(angle_z) - angle_y * math.sin(angle_z)
-    angle_y_trans = angle_x * math.sin(angle_z) + angle_y * math.cos(angle_z)
+        # Transformation der roll- und pitch-Winkel relativ zur yaw-Achse
+        angle_x_trans = angle_x * math.cos(angle_z) - angle_y * math.sin(angle_z)
+        angle_y_trans = angle_x * math.sin(angle_z) + angle_y * math.cos(angle_z)
 
-    # Begrenze die transformierten Winkel, um mechanische Beschädigungen zu vermeiden
-    angle_x_trans = max(min(angle_x_trans, angle_limit), -angle_limit)
-    angle_y_trans = max(min(angle_y_trans, angle_limit), -angle_limit)
+        # Begrenze die transformierten Winkel, um mechanische Beschädigungen zu vermeiden
+        angle_x_trans = max(min(angle_x_trans, angle_limit), -angle_limit)
+        angle_y_trans = max(min(angle_y_trans, angle_limit), -angle_limit)
 
-    # Rotationsmatrizen (entsprechend R_alpha und R_beta im Arduino)
-    R_alpha = [
-        [1, 0, 0],
-        [0, math.cos(angle_x_trans), -math.sin(angle_x_trans)],
-        [0, math.sin(angle_x_trans), math.cos(angle_x_trans)]
-    ]
-    R_beta = [
-        [math.cos(angle_y_trans), 0, math.sin(angle_y_trans)],
-        [0, 1, 0],
-        [-math.sin(angle_y_trans), 0, math.cos(angle_y_trans)]
-    ]
+        # Rotationsmatrizen (entsprechend R_alpha und R_beta im Arduino)
+        R_alpha = [
+            [1, 0, 0],
+            [0, math.cos(angle_x_trans), -math.sin(angle_x_trans)],
+            [0, math.sin(angle_x_trans), math.cos(angle_x_trans)]
+        ]
+        R_beta = [
+            [math.cos(angle_y_trans), 0, math.sin(angle_y_trans)],
+            [0, 1, 0],
+            [-math.sin(angle_y_trans), 0, math.cos(angle_y_trans)]
+        ]
 
-    # Basis-Vektoren der Adapterplatte (MaA1, MaA2, MaA3)
-    MaA1 = [0, MaA, 0]
-    MaA2 = [-0.5 * MaA * math.sqrt(3), -0.5 * MaA, 0]
-    MaA3 = [0.5 * MaA * math.sqrt(3), -0.5 * MaA, 0]
+        # Basis-Vektoren der Adapterplatte (MaA1, MaA2, MaA3)
+        MaA1 = [0, MaA, 0]
+        MaA2 = [-0.5 * MaA * math.sqrt(3), -0.5 * MaA, 0]
+        MaA3 = [0.5 * MaA * math.sqrt(3), -0.5 * MaA, 0]
 
-    # Rotation: Zuerst um die y-Achse, dann um die x-Achse
-    MaA1_y = matrix_mult_vector(R_beta, MaA1)
-    MaA2_y = matrix_mult_vector(R_beta, MaA2)
-    MaA3_y = matrix_mult_vector(R_beta, MaA3)
+        # Rotation: Zuerst um die y-Achse, dann um die x-Achse
+        MaA1_y = matrix_mult_vector(R_beta, MaA1)
+        MaA2_y = matrix_mult_vector(R_beta, MaA2)
+        MaA3_y = matrix_mult_vector(R_beta, MaA3)
 
-    MaA1_x = matrix_mult_vector(R_alpha, MaA1_y)
-    MaA2_x = matrix_mult_vector(R_alpha, MaA2_y)
-    MaA3_x = matrix_mult_vector(R_alpha, MaA3_y)
+        MaA1_x = matrix_mult_vector(R_alpha, MaA1_y)
+        MaA2_x = matrix_mult_vector(R_alpha, MaA2_y)
+        MaA3_x = matrix_mult_vector(R_alpha, MaA3_y)
 
-    # Hinzufügen des Höhenoffsets (MpMa)
-    MaA1_O = [MaA1_x[0], MaA1_x[1], MaA1_x[2] + MpMa]
-    MaA2_O = [MaA2_x[0], MaA2_x[1], MaA2_x[2] + MpMa]
-    MaA3_O = [MaA3_x[0], MaA3_x[1], MaA3_x[2] + MpMa]
+        # Hinzufügen des Höhenoffsets (MpMa)
+        MaA1_O = [MaA1_x[0], MaA1_x[1], MaA1_x[2] + MpMa]
+        MaA2_O = [MaA2_x[0], MaA2_x[1], MaA2_x[2] + MpMa]
+        MaA3_O = [MaA3_x[0], MaA3_x[1], MaA3_x[2] + MpMa]
 
-    # Berechnung der Verbindungsvektoren (entsprechend P1A1, P2A2, P3A3)
-    P1A1 = [MaA1_O[0], MaA1_O[1] - MpP, MaA1_O[2]]
-    P2A2 = [MaA2_O[0] + 0.5 * MpP * math.sqrt(3), MaA2_O[1] + 0.5 * MpP, MaA2_O[2]]
-    P3A3 = [MaA3_O[0] - 0.5 * MpP * math.sqrt(3), MaA3_O[1] + 0.5 * MpP, MaA3_O[2]]
+        # Berechnung der Verbindungsvektoren (entsprechend P1A1, P2A2, P3A3)
+        P1A1 = [MaA1_O[0], MaA1_O[1] - MpP, MaA1_O[2]]
+        P2A2 = [MaA2_O[0] + 0.5 * MpP * math.sqrt(3), MaA2_O[1] + 0.5 * MpP, MaA2_O[2]]
+        P3A3 = [MaA3_O[0] - 0.5 * MpP * math.sqrt(3), MaA3_O[1] + 0.5 * MpP, MaA3_O[2]]
 
-    # Bestimme die Längen der Verbindungsvektoren
-    length1 = math.sqrt(P1A1[0]**2 + P1A1[1]**2 + P1A1[2]**2)
-    length2 = math.sqrt(P2A2[0]**2 + P2A2[1]**2 + P2A2[2]**2)
-    length3 = math.sqrt(P3A3[0]**2 + P3A3[1]**2 + P3A3[2]**2)
+        # Bestimme die Längen der Verbindungsvektoren
+        length1 = math.sqrt(P1A1[0]**2 + P1A1[1]**2 + P1A1[2]**2)
+        length2 = math.sqrt(P2A2[0]**2 + P2A2[1]**2 + P2A2[2]**2)
+        length3 = math.sqrt(P3A3[0]**2 + P3A3[1]**2 + P3A3[2]**2)
 
-    # Berechnung der Stellwerte für die LINAK-Motoren
-    # Die Umrechnung erfolgt hier analog zum Arduino: 10*(Länge - L_init)
-    linak_out_1 = 10 * (length1 - L_init)
-    linak_out_2 = 10 * (length2 - L_init)
-    linak_out_3 = 10 * (length3 - L_init)
+        # Berechnung der Stellwerte für die LINAK-Motoren
+        # Die Umrechnung erfolgt hier analog zum Arduino: 10*(Länge - L_init)
+        linak_out_1 = 10 * (length1 - L_init)
+        linak_out_2 = 10 * (length2 - L_init)
+        linak_out_3 = 10 * (length3 - L_init)
 
-    # Begrenze die Stellwerte auf den zulässigen Bereich [0, 2500] mit 10 = 1 mm
-    linak_out_1 = max(min(linak_out_1, 2500), 0)
-    linak_out_2 = max(min(linak_out_2, 2500), 0)
-    linak_out_3 = max(min(linak_out_3, 2500), 0)
+        # Begrenze die Stellwerte auf den zulässigen Bereich [0, 2500] mit 10 = 1 mm
+        linak_out_1 = max(min(linak_out_1, 2500), 0)
+        linak_out_2 = max(min(linak_out_2, 2500), 0)
+        linak_out_3 = max(min(linak_out_3, 2500), 0)
 
-    # Für den Cubemars-Aktor wird der yaw-Wert (angle_z) genutzt, begrenzt auf [P_MIN, P_MAX]
-    p_des = angle_z
-    p_des_int = float_to_uint(p_des, P_MIN, P_MAX, 16)
+        # Für den Cubemars-Aktor wird der yaw-Wert (angle_z) genutzt, begrenzt auf [P_MIN, P_MAX]
+        p_des = angle_z
+        p_des_int = float_to_uint(p_des, P_MIN, P_MAX, 16)
 
-    # Geschwindigkeit des Cubemars-Aktors berechnen (Ableitung von p_des betrachtet im Einheitskreis,
-    # um damit Wechsel von 0° zu 360° um umgekehrt verarbeiten zu können)
-    if P_ALT[1] == 1740761935209: # Überspringen des ersten Wertes
-        v_des = 0.0
-    elif P_ALT[1] == TIMESTAMP:  # Falls zwei gleiche Zeitstempel auftreten, wird die Geschwindigkeit auf 0 gesetzt
-                                # Null-Division vermeiden
-        v_des = 0.0
-    else:
-        v_des = (np.rad2deg(p_des) - np.rad2deg(P_ALT[0])) / ((TIMESTAMP - P_ALT[1]) / 1000)  # Winkeländerung in ° pro Sekunde        
-        v_des = max(min(v_des, V_MAX), V_MIN)
+        # Geschwindigkeit des Cubemars-Aktors berechnen (Ableitung von p_des betrachtet im Einheitskreis,
+        # um damit Wechsel von 0° zu 360° um umgekehrt verarbeiten zu können)
+        if P_ALT[1] == 1740761935209: # Überspringen des ersten Wertes
+            v_des = 0.0
+        elif P_ALT[1] == TIMESTAMP:  # Falls zwei gleiche Zeitstempel auftreten, wird die Geschwindigkeit auf 0 gesetzt
+                                    # Null-Division vermeiden
+            v_des = 0.0
+        else:
+            v_des = (np.rad2deg(p_des) - np.rad2deg(P_ALT[0])) / ((TIMESTAMP - P_ALT[1]) / 1000)  # Winkeländerung in ° pro Sekunde        
+            v_des = max(min(v_des, V_MAX), V_MIN)
 
-    v_des_int = float_to_uint(v_des, V_MIN, V_MAX, 12)
+        v_des_int = float_to_uint(v_des, V_MIN, V_MAX, 12)
 
-    # Speichern des aktuellen Winkels und Timestamp für die nächste Iteration
-    P_ALT[0] = p_des
-    P_ALT[1] = TIMESTAMP
-    
-    # GUI aktualisieren
-    update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, np.rad2deg(p_des), v_des)
+        # Speichern des aktuellen Winkels und Timestamp für die nächste Iteration
+        P_ALT[0] = p_des
+        P_ALT[1] = TIMESTAMP
+        
+        # GUI aktualisieren
+        update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, np.rad2deg(p_des), v_des)
 
-    # Daten an Arduino senden
-    if USE_ARDUINO:
-        send_to_arduino([int(linak_out_1), int(linak_out_2), int(linak_out_3), int(p_des_int), int(v_des_int)])
+        # Daten an Arduino senden
+        if USE_ARDUINO:
+            send_to_arduino([int(linak_out_1), int(linak_out_2), int(linak_out_3), int(p_des_int), int(v_des_int)])
 
-    return linak_out_1, linak_out_2, linak_out_3, p_des_int, v_des_int
+        return linak_out_1, linak_out_2, linak_out_3, p_des_int, v_des_int
+    except Exception as e:
+        handle_error(e)
+        return None, None, None, None, None
 
 # --------------------------- Arduino Steuerung ---------------------------
 def send_data_via_url(values):
@@ -271,9 +279,10 @@ def send_to_arduino(motors):
                     arduino.sendall(data_string.encode())
             print(f"📡 Gesendet an Arduino: {data_string}")
             log_output.see(tk.END)  # Scrollt automatisch nach unten
-        except:
-            print("⚠️ Fehler beim Senden an Arduino")
-            log_output.see(tk.END)  # Scrollt automatisch nach unten
+        except Exception as e:
+            print("⚠️ Fehler beim Senden der Daten an den Arduino")
+            log_output.see(tk.END)
+            handle_error(e)
 
 # --------------------------- IP-Adresse ermitteln ---------------------------
 def get_local_ip():
@@ -307,73 +316,75 @@ def ping_arduino():
 def start_server():
     """Startet den IMU-Server"""
     global server_socket, server_running, USE_ARDUINO, ARDUINO_ERROR, ARDUINO_CONNECTION
-
-    if not USE_ARDUINO:
-        if not messagebox.askokcancel("Warnung", "Noch keine Verbindung zum Arduino. Möchten Sie trotzdem fortfahren?"):
-            return
-    elif CONNECTION_TYPE == "ethernet":
-        if not ping_arduino():
-            USE_ARDUINO = False
-            ARDUINO_ERROR = True
-            if not messagebox.askokcancel("Warnung", "Ping-Test zum Arduino fehlgeschlagen. Möchten Sie trotzdem fortfahren?"):
+    try:
+        if not USE_ARDUINO:
+            if not messagebox.askokcancel("Warnung", "Noch keine Verbindung zum Arduino. Möchten Sie trotzdem fortfahren?"):
                 return
+        elif CONNECTION_TYPE == "ethernet":
+            if not ping_arduino():
+                USE_ARDUINO = False
+                ARDUINO_ERROR = True
+                if not messagebox.askokcancel("Warnung", "Ping-Test zum Arduino fehlgeschlagen. Möchten Sie trotzdem fortfahren?"):
+                    return
+                else:
+                    log_output.insert(tk.END, "⚠️ Ping-Test zum Arduino fehlgeschlagen. Fortfahren ohne Arduino-Verbindung.\n")
+                    log_output.see(tk.END)  # Scrollt automatisch nach unten
             else:
-                log_output.insert(tk.END, "⚠️ Ping-Test zum Arduino fehlgeschlagen. Fortfahren ohne Arduino-Verbindung.\n")
-                log_output.see(tk.END)  # Scrollt automatisch nach unten
-        else:
-            USE_ARDUINO = True
-            ARDUINO_ERROR = False
-            messagebox.showinfo("Info", "Ping-Test zum Arduino erfolgreich. Server wird gestartet.")
+                USE_ARDUINO = True
+                ARDUINO_ERROR = False
+                messagebox.showinfo("Info", "Ping-Test zum Arduino erfolgreich. Server wird gestartet.")
 
-    server_running = True
+        server_running = True
 
-    server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server_socket.bind((HOST, PORT))
-    server_socket.listen()
+        server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server_socket.bind((HOST, PORT))
+        server_socket.listen()
 
-    log_output.insert(tk.END, f"✅ Server gestartet auf {get_local_ip()}:{PORT}\n")
-    log_output.see(tk.END)  # Scrollt automatisch nach unten
-
-    def listen_for_clients():
-        """Akzeptiert mehrere Clients und verarbeitet ihre Daten."""
-        while server_running:
-            try:
-                client_socket, client_address = server_socket.accept()
-                log_output.insert(tk.END, f"✅ Verbunden mit {client_address}\n")
-                log_output.see(tk.END)  # Scrollt automatisch nach unten
-
-                thread = threading.Thread(target=handle_client, args=(client_socket,))
-                thread.start()
-
-            except OSError:
-                break  # Falls der Server gestoppt wurde
-
-    def handle_client(client_socket):
-        """Verarbeitet die IMU-Daten eines Clients."""
-        with client_socket:
-            while server_running:
-                try:
-                    json_data = client_socket.recv(1024).decode("utf-8")
-                    if not json_data:
-                        break
-
-                    roll_filtered, pitch_filtered, yaw_filtered = process_imu_data(json_data)
-                    calculate_actuator_positions(roll_filtered, pitch_filtered, yaw_filtered)
-
-                    if USE_ARDUINO and ARDUINO_ERROR:
-                        log_output.insert(tk.END, "⚠️ Fehler bei der Verbindung zum Arduino. Bitte erneut verbinden.\n")
-                        log_output.see(tk.END)
-                        ARDUINO_CONNECTION = False
-                        break
-
-                except ConnectionResetError:
-                    break  # Falls der Client abrupt trennt
-
-        log_output.insert(tk.END, "🔌 Verbindung zum Client getrennt.\n")
+        log_output.insert(tk.END, f"✅ Server gestartet auf {get_local_ip()}:{PORT}\n")
         log_output.see(tk.END)  # Scrollt automatisch nach unten
 
-    thread = threading.Thread(target=listen_for_clients, daemon=True)
-    thread.start()
+        def listen_for_clients():
+            """Akzeptiert mehrere Clients und verarbeitet ihre Daten."""
+            while server_running:
+                try:
+                    client_socket, client_address = server_socket.accept()
+                    log_output.insert(tk.END, f"✅ Verbunden mit {client_address}\n")
+                    log_output.see(tk.END)  # Scrollt automatisch nach unten
+
+                    thread = threading.Thread(target=handle_client, args=(client_socket,))
+                    thread.start()
+
+                except OSError:
+                    break  # Falls der Server gestoppt wurde
+
+        def handle_client(client_socket):
+            """Verarbeitet die IMU-Daten eines Clients."""
+            with client_socket:
+                while server_running:
+                    try:
+                        json_data = client_socket.recv(1024).decode("utf-8")
+                        if not json_data:
+                            break
+
+                        roll_filtered, pitch_filtered, yaw_filtered = process_imu_data(json_data)
+                        calculate_actuator_positions(roll_filtered, pitch_filtered, yaw_filtered)
+
+                        if USE_ARDUINO and ARDUINO_ERROR:
+                            log_output.insert(tk.END, "⚠️ Fehler bei der Verbindung zum Arduino. Bitte erneut verbinden.\n")
+                            log_output.see(tk.END)
+                            ARDUINO_CONNECTION = False
+                            break
+
+                    except ConnectionResetError:
+                        break  # Falls der Client abrupt trennt
+
+            log_output.insert(tk.END, "🔌 Verbindung zum Client getrennt.\n")
+            log_output.see(tk.END)  # Scrollt automatisch nach unten
+
+        thread = threading.Thread(target=listen_for_clients, daemon=True)
+        thread.start()
+    except Exception as e:
+        handle_error(e)
 
 def stop_server():
     """Stoppt den Server"""
@@ -460,79 +471,96 @@ def connect_to_arduino():
     """Verbindet zum Arduino basierend auf den GUI-Einstellungen"""
     global arduino, USE_ARDUINO, CONNECTION_TYPE, ARDUINO_CONNECTION, ARDUINO_ERROR
     CONNECTION_TYPE = connection_type_var.get()
-    if CONNECTION_TYPE == "serial":
-        try:
-            arduino = serial.Serial(serial_port_var.get(), int(baud_rate_var.get()))
-            print("✅ Verbindung zum Arduino über Serial erfolgreich!")
-            log_output.insert(tk.END, "✅ Verbindung zum Arduino über Serial erfolgreich!\n")
-            USE_ARDUINO = True
-            ARDUINO_CONNECTION = True
-            ARDUINO_ERROR = False
-        except:
-            print("⚠️ Keine Verbindung zum Arduino über Serial! Stelle sicher, dass es angeschlossen ist.")
-            log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino über Serial! Stelle sicher, dass es angeschlossen ist.\n")
+    try:
+        if CONNECTION_TYPE == "serial":
+            try:
+                arduino = serial.Serial(serial_port_var.get(), int(baud_rate_var.get()))
+                print("✅ Verbindung zum Arduino über Serial erfolgreich!")
+                log_output.insert(tk.END, "✅ Verbindung zum Arduino über Serial erfolgreich!\n")
+                USE_ARDUINO = True
+                ARDUINO_CONNECTION = True
+                ARDUINO_ERROR = False
+            except:
+                print("⚠️ Keine Verbindung zum Arduino über Serial! Stelle sicher, dass es angeschlossen ist.")
+                log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino über Serial! Stelle sicher, dass es angeschlossen ist.\n")
+                USE_ARDUINO = False
+                ARDUINO_CONNECTION = False
+                ARDUINO_ERROR = True
+        elif CONNECTION_TYPE == "ethernet":
+            try:
+                arduino = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                arduino.settimeout(5)  # Setzt ein Zeitlimit von 5 Sekunden
+                arduino.connect((ip_arduino_var.get(), int(port_arduino_var.get())))
+                print("✅ Verbindung zum Arduino über Ethernet erfolgreich!")
+                log_output.insert(tk.END, "✅ Verbindung zum Arduino über Ethernet erfolgreich!\n")
+                USE_ARDUINO = True
+                ARDUINO_CONNECTION = True
+                ARDUINO_ERROR = False
+            except socket.timeout:
+                print("⚠️ Verbindung zum Arduino über Ethernet fehlgeschlagen: Zeitlimit überschritten!")
+                log_output.insert(tk.END, "⚠️ Verbindung zum Arduino über Ethernet fehlgeschlagen: Zeitlimit überschritten!\n")
+                USE_ARDUINO = False
+                ARDUINO_CONNECTION = False
+                ARDUINO_ERROR = True
+            except:
+                print("⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.")
+                log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.\n")
+                USE_ARDUINO = False
+                ARDUINO_CONNECTION = False
+                ARDUINO_ERROR = True
+        else:
+            print("⚠️ Ungültiger Verbindungstyp zum Arduino. Bitte 'serial' oder 'ethernet' verwenden.")
+            log_output.insert(tk.END, "⚠️ Ungültiger Verbindungstyp zum Arduino. Bitte 'serial' oder 'ethernet' verwenden.\n")
             USE_ARDUINO = False
             ARDUINO_CONNECTION = False
             ARDUINO_ERROR = True
-    elif CONNECTION_TYPE == "ethernet":
-        try:
-            arduino = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            arduino.settimeout(5)  # Setzt ein Zeitlimit von 5 Sekunden
-            arduino.connect((ip_arduino_var.get(), int(port_arduino_var.get())))
-            print("✅ Verbindung zum Arduino über Ethernet erfolgreich!")
-            log_output.insert(tk.END, "✅ Verbindung zum Arduino über Ethernet erfolgreich!\n")
-            USE_ARDUINO = True
-            ARDUINO_CONNECTION = True
-            ARDUINO_ERROR = False
-        except socket.timeout:
-            print("⚠️ Verbindung zum Arduino über Ethernet fehlgeschlagen: Zeitlimit überschritten!")
-            log_output.insert(tk.END, "⚠️ Verbindung zum Arduino über Ethernet fehlgeschlagen: Zeitlimit überschritten!\n")
-            USE_ARDUINO = False
-            ARDUINO_CONNECTION = False
-            ARDUINO_ERROR = True
-        except:
-            print("⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.")
-            log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.\n")
-            USE_ARDUINO = False
-            ARDUINO_CONNECTION = False
-            ARDUINO_ERROR = True
-    else:
-        print("⚠️ Ungültiger Verbindungstyp zum Arduino. Bitte 'serial' oder 'ethernet' verwenden.")
-        log_output.insert(tk.END, "⚠️ Ungültiger Verbindungstyp zum Arduino. Bitte 'serial' oder 'ethernet' verwenden.\n")
-        USE_ARDUINO = False
-        ARDUINO_CONNECTION = False
-        ARDUINO_ERROR = True
-    log_output.see(tk.END)  # Scrollt automatisch nach unten
+        log_output.see(tk.END)  # Scrollt automatisch nach unten
+    except Exception as e:
+        handle_error(e)
 
 def update_connection_settings():
     """Aktualisiert die Verbindungseinstellungen basierend auf der Nutzereingabe"""
-    global SERIAL_PORT, BAUD_RATE, IP_ARDUINO, PORT_ARDUINO, ARDUINO_CONNECTION
-    ARDUINO_CONNECTION = False
-    if connection_type_var.get() == "serial":
-        SERIAL_PORT = serial_port_var.get()
-        BAUD_RATE = int(baud_rate_var.get())
-        log_output.insert(tk.END, f"🔄 Serial-Port auf {SERIAL_PORT} und Baud-Rate auf {BAUD_RATE} geändert.\n")        
-        log_output.see(tk.END, "⚠️ Verbindung zum Arduino muss wieder hergestellt werden. Hierfür auf den Knopf 'Mit Arduino verbinden' klicken!\n")
-    elif connection_type_var.get() == "ethernet":
-        IP_ARDUINO = ip_arduino_var.get()
-        PORT_ARDUINO = int(port_arduino_var.get())
-        log_output.insert(tk.END, f"🔄 IP auf {IP_ARDUINO} und Port auf {PORT_ARDUINO} geändert.\n")        
-        log_output.see(tk.END, "⚠️ Verbindung zum Arduino muss wieder hergestellt werden. Hierfür auf den Knopf 'Mit Arduino verbinden' klicken!\n")
-    log_output.see(tk.END)  # Scrollt automatisch nach unten
+    try:
+        global SERIAL_PORT, BAUD_RATE, IP_ARDUINO, PORT_ARDUINO, ARDUINO_CONNECTION
+        ARDUINO_CONNECTION = False
+        if connection_type_var.get() == "serial":
+            SERIAL_PORT = serial_port_var.get()
+            BAUD_RATE = int(baud_rate_var.get())
+            log_output.insert(tk.END, f"🔄 Serial-Port auf {SERIAL_PORT} und Baud-Rate auf {BAUD_RATE} geändert.\n")        
+            log_output.see(tk.END, "⚠️ Verbindung zum Arduino muss wieder hergestellt werden. Hierfür auf den Knopf 'Mit Arduino verbinden' klicken!\n")
+        elif connection_type_var.get() == "ethernet":
+            IP_ARDUINO = ip_arduino_var.get()
+            PORT_ARDUINO = int(port_arduino_var.get())
+            log_output.insert(tk.END, f"🔄 IP auf {IP_ARDUINO} und Port auf {PORT_ARDUINO} geändert.\n")        
+            log_output.see(tk.END, "⚠️ Verbindung zum Arduino muss wieder hergestellt werden. Hierfür auf den Knopf 'Mit Arduino verbinden' klicken!\n")
+        log_output.see(tk.END)  # Scrollt automatisch nach unten
+    except Exception as e:
+        handle_error(e)
 
 def update_status_led():
     """Aktualisiert die Status-LED basierend auf dem Verbindungsstatus zum Arduino."""
-    global ARDUINO_CONNECTION, ARDUINO_ERROR
-    if not ARDUINO_ERROR:
-        if not ARDUINO_CONNECTION:
-            status_led_canvas.config(bg="yellow")
-        else:
-            if USE_ARDUINO and ping_arduino():
-                status_led_canvas.config(bg="green")
+    try:
+        global ARDUINO_CONNECTION, ARDUINO_ERROR
+        if not ARDUINO_ERROR:
+            if not ARDUINO_CONNECTION:
+                status_led_canvas.config(bg="yellow")
             else:
-                status_led_canvas.config(bg="red")
-                ARDUINO_ERROR = True
-    root.after(1000, update_status_led)  # Aktualisiert die LED alle 1000 ms (1 Sekunde)
+                if USE_ARDUINO and ping_arduino():
+                    status_led_canvas.config(bg="green")
+                else:
+                    status_led_canvas.config(bg="red")
+                    ARDUINO_ERROR = True
+        root.after(1000, update_status_led)  # Aktualisiert die LED alle 1000 ms (1 Sekunde)
+    except Exception as e:
+        handle_error(e)
+
+def handle_error(exception):
+    """Zentrale Fehlerbehandlungsfunktion."""
+    error_message = f"Fehler: {str(exception)}"
+    error_details = traceback.format_exc()
+    log_output.insert(tk.END, f"⚠️ {error_message}\n{error_details}\n")
+    log_output.see(tk.END)  # Scrollt automatisch nach unten
+    messagebox.showerror("Fehler", f"{error_message}\n\nDetails:\n{error_details}")
 
 # --------------------------- GUI-Setup ---------------------------
 root = tk.Tk()
