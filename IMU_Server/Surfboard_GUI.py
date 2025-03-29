@@ -658,6 +658,16 @@ close_button.pack()
 
 # Textfeld für aktuelle IMU-Werte
 imu_text = tk.StringVar()
+imu_text.set(
+    f"Roll: {0.0:.2f}°\n"
+    f"Pitch: {0.0:.2f}°\n"
+    f"Yaw: {0.0:.2f}°\n"
+    f"1. LINAK: {0.0:.2f} mm\n"
+    f"2. LINAK: {0.0:.2f} mm\n"
+    f"3. LINAK: {0.0:.2f} mm\n"
+    f"Cubemars Winkel: {0.0:.2f}°\n"
+    f"Cubemars Geschwindigkeit: {0.0:.3f}°/s\n"
+)
 imu_label = tk.Label(root, textvariable=imu_text, font=("Arial", 12))
 imu_label.pack()
 
