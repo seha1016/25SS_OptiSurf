@@ -1,13 +1,13 @@
 #include <SPI.h>
 #include <Ethernet.h>
 
-byte mac[] = { 0xDE, 0xAD, 0xBE, 0xEF, 0xFE, 0xED };
-IPAddress ip(192, 168, 1, 100);
+byte mac[] = {0xDE, 0xAD, 0xBE, 0xEF, 0xFE, 0xED};
+IPAddress ip(192, 168, 0, 123);
 
 EthernetServer server(80);
 
 // Variablen zum Speichern der Werte
-float a = 0, Linak1 = 0, linak2 = 0, linak3 = 0, drehmotor = 0, z = 0;
+float a = 0, Linak1 = 0, linak2 = 0, linak3 = 0, drehmotor = 0, v_des_int= 0, z = 0;
 
 void setup() {
     Serial.begin(9600);
@@ -42,6 +42,10 @@ void loop() {
 
         client.stop();
     }
+    else{
+      Serial.println(".");
+      delay(50);
+    }
 }
 
 // Funktion zum Extrahieren und Verarbeiten der Werte
@@ -60,6 +64,7 @@ void parseRequest(String request) {
     Serial.print("linak2: "); Serial.println(linak2);
     Serial.print("linak3: "); Serial.println(linak3);
     Serial.print("drehmotor: "); Serial.println(drehmotor);
+    Serial.print("Speed Drehmotor: "); Serial.println(v_des_int);
     Serial.print("z: "); Serial.println(z);
 }
 
@@ -86,6 +91,10 @@ void splitValues(String data) {
 
     commaIndex = data.indexOf(',', start);
     drehmotor = data.substring(start, commaIndex).toInt();
+    start = commaIndex + 1;
+
+    commaIndex = data.indexOf(',', start);
+    v_des_int = data.substring(start, commaIndex).toInt();
     start = commaIndex + 1;
 
     z = data.substring(start).toInt();
