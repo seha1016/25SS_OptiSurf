@@ -317,6 +317,13 @@ def start_server():
     """Startet den IMU-Server"""
     global server_socket, server_running, USE_ARDUINO, ARDUINO_ERROR, ARDUINO_CONNECTION
     try:
+        if server_running:
+            messagebox.showwarning(
+                "Warnung",
+                f"Der Server läuft bereits auf {get_local_ip()}:{PORT}."
+            )
+            return
+
         if not USE_ARDUINO:
             if not messagebox.askokcancel("Warnung", "Noch keine Verbindung zum Arduino. Möchten Sie trotzdem fortfahren?"):
                 return
