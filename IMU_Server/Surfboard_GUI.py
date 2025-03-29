@@ -288,11 +288,9 @@ def drive_to_zero():
         log_output.insert(tk.END, "✅ Grundposition angefahren.\n")
     else:
         if not USE_ARDUINO:
-            if not messagebox.askokcancel("Warnung", "Keine Verbindung zum Arduino. Möchten Sie trotzdem fortfahren?"):
-                return
+            messagebox.showinfo("Warnung", "Keine Verbindung zum Arduino. Grundposition kann nicht angefahren werden.")
         if server_running:
-            if not messagebox.askokcancel("Warnung", "Server läuft. Möchten Sie den Server stoppen und zur Grundposition fahren?"):
-                return
+            messagebox.showinfo("Warnung", "Server läuft. Bevor die Grundposition angefahren werden kann, muss der Server gestoppt werden.")
     log_output.see(tk.END)  # Scrollt automatisch nach unten
 
 def ping_arduino():
