@@ -6,7 +6,7 @@ import numpy as np
 
 # Definiere die IP-Adresse und den Port, auf dem der Server lauschen soll
 HOST = '0.0.0.0'
-PORT = 12345
+PORT = 10000
 
 print("Der Port lautet: ", PORT)
 IP = socket.gethostbyname(socket.gethostname())
