@@ -573,6 +573,19 @@ def handle_error(exception):
 root = tk.Tk()
 root.title("IMU Server")
 
+# Konfiguriere das Grid des Hauptfensters
+root.rowconfigure(0, weight=1)
+root.columnconfigure(0, weight=1)
+root.columnconfigure(1, weight=2)
+
+# Erstelle den Frame für die Steuerungselemente (z.B. Buttons, Labels)
+control_frame = tk.Frame(root, borderwidth=2, relief="groove")
+control_frame.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
+
+# Erstelle den Frame für Log-Fenster und Matplotlib-Plot
+display_frame = tk.Frame(root, borderwidth=2, relief="groove")
+display_frame.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
+
 # Globale Variablen für die GUI-Eingaben
 connection_type_var = tk.StringVar(value="ethernet")
 serial_port_var = tk.StringVar(value=SERIAL_PORT)
@@ -580,81 +593,82 @@ baud_rate_var = tk.StringVar(value=str(BAUD_RATE))
 ip_arduino_var = tk.StringVar(value=IP_ARDUINO)
 port_arduino_var = tk.StringVar(value=str(PORT_ARDUINO))
 
+# --- Widgtes für die Steuerungselemente ---
 # IP-Adresse anzeigen
-tk.Label(root, text=f"Server-IP: {get_local_ip()}").pack()
+tk.Label(control_frame, text=f"Server-IP: {get_local_ip()}").pack(pady=2)
 
 # Grundposition anfahren
-drive_to_zero_button = tk.Button(root, text="Grundposition anfahren", command=drive_to_zero)
-drive_to_zero_button.pack()
+drive_to_zero_button = tk.Button(control_frame, text="Grundposition anfahren", command=drive_to_zero)
+drive_to_zero_button.pack(pady=2)
 
 # Winkellimit-Einstellung
-tk.Label(root, text="Winkellimit der Kippung (°):").pack()
-angle_limit_entry = tk.Entry(root)
+tk.Label(control_frame, text="Winkellimit der Kippung (°):").pack(pady=2)
+angle_limit_entry = tk.Entry(control_frame)
 angle_limit_entry.insert(0, str(angle_limit_deg))
-angle_limit_entry.pack()
+angle_limit_entry.pack(pady=2)
 
-update_angle_button = tk.Button(root, text="Winkellimit aktualisieren", command=update_angle_limit)
-update_angle_button.pack()
+update_angle_button = tk.Button(control_frame, text="Winkellimit aktualisieren", command=update_angle_limit)
+update_angle_button.pack(pady=2)
 
 # Port ändern
-tk.Label(root, text="Port:").pack()
-port_entry = tk.Entry(root)
+tk.Label(control_frame, text="Port:").pack(pady=2)
+port_entry = tk.Entry(control_frame)
 port_entry.insert(0, str(PORT))
-port_entry.pack()
+port_entry.pack(pady=2)
 
-update_button = tk.Button(root, text="Port aktualisieren", command=update_port)
-update_button.pack()
+update_button = tk.Button(control_frame, text="Port aktualisieren", command=update_port)
+update_button.pack(pady=2)
 
 # Verbindungstyp auswählen
-tk.Label(root, text="Verbindungstyp:").pack()
-connection_type_menu = tk.OptionMenu(root, connection_type_var, "ethernet", "serial")
-connection_type_menu.pack()
+tk.Label(control_frame, text="Verbindungstyp:").pack(pady=2)
+connection_type_menu = tk.OptionMenu(control_frame, connection_type_var, "ethernet", "serial")
+connection_type_menu.pack(pady=2)
 
 # Verbindungseinstellungen für Serial
-serial_frame = tk.Frame(root)
-tk.Label(serial_frame, text="Serial Port:").pack()
+serial_frame = tk.Frame(control_frame)
+tk.Label(serial_frame, text="Serial Port:").pack(pady=2)
 serial_port_entry = tk.Entry(serial_frame, textvariable=serial_port_var)
-serial_port_entry.pack()
-tk.Label(serial_frame, text="Baud Rate:").pack()
+serial_port_entry.pack(pady=2)
+tk.Label(serial_frame, text="Baud Rate:").pack(pady=2)
 baud_rate_entry = tk.Entry(serial_frame, textvariable=baud_rate_var)
-baud_rate_entry.pack()
-serial_frame.pack()
+baud_rate_entry.pack(pady=2)
+serial_frame.pack(pady=2)
 
 # Verbindungseinstellungen für Ethernet
-ethernet_frame = tk.Frame(root)
-tk.Label(ethernet_frame, text="IP-Adresse:").pack()
+ethernet_frame = tk.Frame(control_frame)
+tk.Label(ethernet_frame, text="IP-Adresse:").pack(pady=2)
 ip_arduino_entry = tk.Entry(ethernet_frame, textvariable=ip_arduino_var)
-ip_arduino_entry.pack()
-tk.Label(ethernet_frame, text="Port:").pack()
+ip_arduino_entry.pack(pady=2)
+tk.Label(ethernet_frame, text="Port:").pack(pady=2)
 port_arduino_entry = tk.Entry(ethernet_frame, textvariable=port_arduino_var)
-port_arduino_entry.pack()
-ethernet_frame.pack()
+port_arduino_entry.pack(pady=2)
+ethernet_frame.pack(pady=2)
 
 # Aktualisierungsbutton für Verbindungseinstellungen
-update_connection_button = tk.Button(root, text="Verbindungseinstellungen aktualisieren", command=update_connection_settings)
-update_connection_button.pack()
+update_connection_button = tk.Button(control_frame, text="Verbindungseinstellungen aktualisieren", command=update_connection_settings)
+update_connection_button.pack(pady=2)
 
 # Button zum Verbinden mit Arduino
-connect_button = tk.Button(root, text="Mit Arduino verbinden", command=connect_to_arduino)
-connect_button.pack()
+connect_button = tk.Button(control_frame, text="Mit Arduino verbinden", command=connect_to_arduino)
+connect_button.pack(pady=2)
 
 # Status-LED
-tk.Label(root, text="Arduino-Verbindungsstatus:").pack()
-status_led_canvas = tk.Canvas(root, width=20, height=20, bg="yellow")
-status_led_canvas.pack()
+tk.Label(control_frame, text="Arduino-Verbindungsstatus:").pack(pady=2)
+status_led_canvas = tk.Canvas(control_frame, width=20, height=20, bg="yellow")
+status_led_canvas.pack(pady=2)
 
 # Start/Stopp Buttons
-start_button = tk.Button(root, text="Server starten", command=start_server)
-start_button.pack()
+start_button = tk.Button(control_frame, text="Server starten", command=start_server)
+start_button.pack(pady=2)
 
-stop_button = tk.Button(root, text="Server stoppen", command=stop_server)
-stop_button.pack()
+stop_button = tk.Button(control_frame, text="Server stoppen", command=stop_server)
+stop_button.pack(pady=2)
 
-clear_button = tk.Button(root, text="Log leeren", command=clear_log)
-clear_button.pack()
+clear_button = tk.Button(control_frame, text="Log leeren", command=clear_log)
+clear_button.pack(pady=2)
 
-close_button = tk.Button(root, text="Beenden", bg="red", fg="white", command=close_application)
-close_button.pack()
+close_button = tk.Button(control_frame, text="Beenden", bg="red", fg="white", command=close_application)
+close_button.pack(pady=2)
 
 # Textfeld für aktuelle IMU-Werte
 imu_text = tk.StringVar()
@@ -668,12 +682,14 @@ imu_text.set(
     f"Cubemars Winkel: {0.0:.2f}°\n"
     f"Cubemars Geschwindigkeit: {0.0:.3f}°/s\n"
 )
-imu_label = tk.Label(root, textvariable=imu_text, font=("Arial", 12))
-imu_label.pack()
+imu_label = tk.Label(control_frame, textvariable=imu_text, font=("Arial", 12))
+imu_label.pack(pady=2)
 
+
+# --- Widgtes für das Log-Fenster ---
 # Log-Fenster
-log_output = scrolledtext.ScrolledText(root, height=10, width=150)
-log_output.pack()
+log_output = scrolledtext.ScrolledText(display_frame, height=10)
+log_output.pack(fill=tk.BOTH, expand=True, pady=5)
 
 # Initiale Meldung im Ausgabefenster
 log_output.insert(tk.END, "⚠️ Noch keine Verbindung zum Arduino. Bitte verbinden Sie sich über den entsprechenden Button.\n")
@@ -681,8 +697,8 @@ log_output.see(tk.END)  # Scrollt automatisch nach unten
 
 # --------------------------- Matplotlib in Tkinter integrieren ---------------------------
 fig, ax = plt.subplots(figsize=(7, 4))  # Statt (5, 3)
-canvas = FigureCanvasTkAgg(fig, master=root)
-canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+canvas = FigureCanvasTkAgg(fig, master=display_frame)
+canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True, pady=5)
 
 # Matplotlib Echtzeit-Animation starten
 ani = FuncAnimation(fig, update_plot, interval=500)
