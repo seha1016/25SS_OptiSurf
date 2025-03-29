@@ -407,9 +407,12 @@ def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des, v
     """Aktualisiert das GUI-Textfeld mit den aktuellen Werten und den Plot"""
     global TIMESTAMP
     imu_text.set(
+        f"Aktuelle_IMU-Werte:\n"
         f"Roll: {np.rad2deg(roll):.2f}°\n"
         f"Pitch: {np.rad2deg(pitch):.2f}°\n"
-        f"Yaw: {np.rad2deg(yaw):.2f}°\n"
+        f"Yaw: {np.rad2deg(yaw):.2f}°\n"        
+        f"\n"
+        f"Stellwerte:\n"
         f"1. LINAK: {linak_out_1:.2f} mm\n"
         f"2. LINAK: {linak_out_2:.2f} mm\n"
         f"3. LINAK: {linak_out_3:.2f} mm\n"
@@ -595,11 +598,19 @@ port_arduino_var = tk.StringVar(value=str(PORT_ARDUINO))
 
 # --- Widgtes für die Steuerungselemente ---
 # IP-Adresse anzeigen
-tk.Label(control_frame, text=f"Server-IP: {get_local_ip()}").pack(pady=2)
+tk.Label(control_frame, text=f"Server-IP: {get_local_ip()}", font=("Arial", 14)).pack(pady=2)
+
+# Trennstrich
+separator1 = tk.Label(control_frame, text="_" * 100)
+separator1.pack(pady=2)
 
 # Grundposition anfahren
 drive_to_zero_button = tk.Button(control_frame, text="Grundposition anfahren", command=drive_to_zero)
 drive_to_zero_button.pack(pady=2)
+
+# Trennstrich
+separator2 = tk.Label(control_frame, text="_" * 100)
+separator2.pack(pady=2)
 
 # Winkellimit-Einstellung
 tk.Label(control_frame, text="Winkellimit der Kippung (°):").pack(pady=2)
@@ -610,14 +621,22 @@ angle_limit_entry.pack(pady=2)
 update_angle_button = tk.Button(control_frame, text="Winkellimit aktualisieren", command=update_angle_limit)
 update_angle_button.pack(pady=2)
 
+# Trennstrich
+separator3 = tk.Label(control_frame, text="_" * 100)
+separator3.pack(pady=2)
+
 # Port ändern
-tk.Label(control_frame, text="Port:").pack(pady=2)
+tk.Label(control_frame, text="Server-Port:").pack(pady=2)
 port_entry = tk.Entry(control_frame)
 port_entry.insert(0, str(PORT))
 port_entry.pack(pady=2)
 
 update_button = tk.Button(control_frame, text="Port aktualisieren", command=update_port)
 update_button.pack(pady=2)
+
+# Trennstrich
+separator4 = tk.Label(control_frame, text="_" * 100)
+separator4.pack(pady=2)
 
 # Verbindungstyp auswählen
 tk.Label(control_frame, text="Verbindungstyp:").pack(pady=2)
@@ -648,6 +667,10 @@ ethernet_frame.pack(pady=2)
 update_connection_button = tk.Button(control_frame, text="Verbindungseinstellungen aktualisieren", command=update_connection_settings)
 update_connection_button.pack(pady=2)
 
+# Trennstrich
+separator5 = tk.Label(control_frame, text="_" * 100)
+separator5.pack(pady=2)
+
 # Button zum Verbinden mit Arduino
 connect_button = tk.Button(control_frame, text="Mit Arduino verbinden", command=connect_to_arduino)
 connect_button.pack(pady=2)
@@ -656,6 +679,10 @@ connect_button.pack(pady=2)
 tk.Label(control_frame, text="Arduino-Verbindungsstatus:").pack(pady=2)
 status_led_canvas = tk.Canvas(control_frame, width=20, height=20, bg="yellow")
 status_led_canvas.pack(pady=2)
+
+# Trennstrich
+separator6 = tk.Label(control_frame, text="_" * 100)
+separator6.pack(pady=2)
 
 # Start/Stopp Buttons
 start_button = tk.Button(control_frame, text="Server starten", command=start_server)
@@ -670,12 +697,19 @@ clear_button.pack(pady=2)
 close_button = tk.Button(control_frame, text="Beenden", bg="red", fg="white", command=close_application)
 close_button.pack(pady=2)
 
+# Trennstrich
+separator7 = tk.Label(control_frame, text="_" * 100)
+separator7.pack(pady=2)
+
 # Textfeld für aktuelle IMU-Werte
 imu_text = tk.StringVar()
 imu_text.set(
+    f"Aktuelle IMU-Werte:\n"
     f"Roll: {0.0:.2f}°\n"
     f"Pitch: {0.0:.2f}°\n"
     f"Yaw: {0.0:.2f}°\n"
+    f"\n"
+    f"Stellwerte:\n"
     f"1. LINAK: {0.0:.2f} mm\n"
     f"2. LINAK: {0.0:.2f} mm\n"
     f"3. LINAK: {0.0:.2f} mm\n"
