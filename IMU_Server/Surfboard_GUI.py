@@ -281,6 +281,18 @@ def get_local_ip():
     return socket.gethostbyname(socket.gethostname())
 
 # --------------------------- GUI-Funktionen ---------------------------
+def drive_to_zero():
+    if USE_ARDUINO and not server_running:
+        send_to_arduino([0, 0, 0, 0])
+        root.after(5000, lambda: log_output.insert(tk.END, "⏳ 5 Sekunden gewartet.\n"))
+        log_output.insert(tk.END, "✅ Grundposition angefahren.\n")
+    else:
+        if not USE_ARDUINO:
+            log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino. Bitte verbinden Sie sich zuerst.\n")
+        if server_running:
+            log_output.insert(tk.END, "⚠️ Server läuft. Bitte stoppen Sie den Server, bevor Sie zur Grundposition fahren.\n")
+    log_output.see(tk.END)  # Scrollt automatisch nach unten
+
 def ping_arduino():
     """Führt einen Ping-Test zum Arduino durch und gibt das Ergebnis zurück."""
     response = subprocess.run(
@@ -535,6 +547,10 @@ port_arduino_var = tk.StringVar(value=str(PORT_ARDUINO))
 
 # IP-Adresse anzeigen
 tk.Label(root, text=f"Server-IP: {get_local_ip()}").pack()
+
+# Grundposition anfahren
+drive_to_zero_button = tk.Button(root, text="Grundposition anfahren", command=drive_to_zero)
+drive_to_zero_button.pack()
 
 # Winkellimit-Einstellung
 tk.Label(root, text="Winkellimit der Kippung (°):").pack()
