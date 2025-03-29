@@ -631,26 +631,26 @@ separator2 = tk.Label(control_frame_1, text="_" * separator_length)
 separator2.pack(pady=2)
 
 # Verbindungstyp auswählen
-tk.Label(control_frame_1, text="Verbindungstyp:").pack(pady=2)
+tk.Label(control_frame_1, text="Verbindungstyp mit dem Arduino (default: ethernet):").pack(pady=2)
 connection_type_menu = tk.OptionMenu(control_frame_1, connection_type_var, "ethernet", "serial")
 connection_type_menu.pack(pady=2)
 
 # Verbindungseinstellungen für Serial
 serial_frame = tk.Frame(control_frame_1)
-tk.Label(serial_frame, text="Serial Port:").pack(pady=2)
+tk.Label(serial_frame, text="Serial Port des Arduinos:").pack(pady=2)
 serial_port_entry = tk.Entry(serial_frame, textvariable=serial_port_var)
 serial_port_entry.pack(pady=2)
-tk.Label(serial_frame, text="Baud Rate:").pack(pady=2)
+tk.Label(serial_frame, text="Baud Rate des Arduinos:").pack(pady=2)
 baud_rate_entry = tk.Entry(serial_frame, textvariable=baud_rate_var)
 baud_rate_entry.pack(pady=2)
 serial_frame.pack(pady=2)
 
 # Verbindungseinstellungen für Ethernet
 ethernet_frame = tk.Frame(control_frame_1)
-tk.Label(ethernet_frame, text="IP-Adresse:").pack(pady=2)
+tk.Label(ethernet_frame, text="IP-Adresse des Arduinos:").pack(pady=2)
 ip_arduino_entry = tk.Entry(ethernet_frame, textvariable=ip_arduino_var)
 ip_arduino_entry.pack(pady=2)
-tk.Label(ethernet_frame, text="Port:").pack(pady=2)
+tk.Label(ethernet_frame, text="Port des Arduinos:").pack(pady=2)
 port_arduino_entry = tk.Entry(ethernet_frame, textvariable=port_arduino_var)
 port_arduino_entry.pack(pady=2)
 ethernet_frame.pack(pady=2)
@@ -669,7 +669,7 @@ connect_button.pack(pady=2)
 
 # Status-LED
 tk.Label(control_frame_1, text="Arduino-Verbindungsstatus:").pack(pady=2)
-tk.Label(control_frame_1, text="Grün: Verbunden, Gelb: Verbindung wird hergestellt, Rot: Fehler").pack(pady=2)
+tk.Label(control_frame_1, text="Grün: Verbunden, Gelb: Noch keine Verbindung, Rot: Fehler").pack(pady=2)
 status_led_canvas = tk.Canvas(control_frame_1, width=30, height=30, bg="yellow")
 status_led_canvas.pack(pady=2)
 
@@ -690,7 +690,9 @@ tk.Label(control_frame_2, text="Steuerung des Surfboard-Simulators", font=("Aria
 
 # Grundposition anfahren
 tk.Label(control_frame_2, text="Grundposition werden alle LINAKs auf 0 mm gestellt.").pack(pady=2)
-tk.Label(control_frame_2, text="Grundposition wird der Cubemars auf 0° gestellt.").pack(pady=2)
+tk.Label(control_frame_2, text="Grundposition wird der Cubemars auf 0° gestellt.\n").pack(pady=2)
+tk.Label(control_frame_2, text="Auf Grundposition kann nur bei verbundenem Arduino").pack(pady=2)
+tk.Label(control_frame_2, text="und ausgeschaltetem Server gefahren werden!").pack(pady=2)
 drive_to_zero_button = tk.Button(control_frame_2, text="Grundposition anfahren", command=drive_to_zero)
 drive_to_zero_button.pack(pady=2)
 
