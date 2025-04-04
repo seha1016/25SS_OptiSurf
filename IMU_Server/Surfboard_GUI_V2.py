@@ -43,6 +43,11 @@ URL_SEND = True
 TIMESTAMP = 0
 IMU_DATA_FOLDER = "Aktuell kein Ordner ausgewählt..."
 
+# Name der IMU-Sensoren auf dem Handy (diese so bennennen wir in der HyperIMU-App)
+accelerometer = "lsm6dso lsm6dso accelerometer"
+gyroscope = "lsm6dso lsm6dso gyroscope"
+orientation_sensor = "orientation sensor"
+
 # Standard-Winkellimit
 ANGLE_LIMIT_DEG = 13 # in °
 ANGLE_LIMIT = np.deg2rad(ANGLE_LIMIT_DEG)
@@ -222,9 +227,10 @@ def process_imu_data(json_data):
     try:
         imu_data = json.loads(json_data)
 
-        acceleration = imu_data.get("lsm6dso lsm6dso accelerometer", [0, 0, 0])
-        gyro = imu_data.get("lsm6dso lsm6dso gyroscope", [0, 0, 0])
-        orientation = imu_data.get("orientation sensor", [0, 0, 0])
+        # Sensorwerte extrahieren
+        acceleration = imu_data.get(accelerometer, [0, 0, 0])
+        gyro = imu_data.get(gyroscope, [0, 0, 0])
+        orientation = imu_data.get(orientation_sensor, [0, 0, 0])
 
         TIMESTAMP = imu_data.get("Timestamp", "Keine Zeitangabe")
         if log_output:
@@ -394,8 +400,14 @@ def get_local_ip():
 
 def drive_to_zero():
     if USE_ARDUINO and not SERVER_RUNNING:
-        send_to_arduino([0, 0, 0, 0, 0])
-        root.after(5000, lambda: log_output.insert(tk.END, "⏳ 5 Sekunden gewartet.\n"))
+        # Calculation for Cubemars
+        p_des_zero = 0
+        p_des_zero_int = float_to_uint(p_des_zero, P_MIN, P_MAX, 16)
+        v_des_zero = 8
+        v_des_zero_int = float_to_uint(v_des_zero, V_MIN, V_MAX, 12)
+        send_to_arduino([0, 0, 0, int(p_des_zero_int), int(v_des_zero_int)])
+        log_output.insert(tk.END, "⏳ Warte 10 Sekunden...\n")
+        root.after(10000, lambda: log_output.insert(tk.END, "✅ 10 Sekunden gewartet.\n"))
         log_output.insert(tk.END, "✅ Grundposition angefahren.\n")
     else:
         if not USE_ARDUINO:
