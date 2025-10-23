@@ -1,6 +1,3 @@
-# Mehrstufige Tkinter-App mit Hauptmenü + 4 Unterseiten
-# Handy-Modus enthält deine bestehende GUI, nur in eine Frame-Klasse gekapselt.
-
 from email import header
 import socket
 import json
@@ -699,12 +696,31 @@ class App(tk.Tk):
 
         # Seiten-Registry
         self.pages = {}
+        self.current_page = None
 
-        # Navigation
-        def go_to(name):
-            for n, frame in self.pages.items():
+        # --- Navigation mit Sicherheitsabfrage, falls Server läuft ---
+        def go_to(name: str):
+            # Wenn wir gerade auf "handy" sind und wegwechseln wollen:
+            if self.current_page == "handy" and name != "handy":
+                # globalen Server-Status prüfen
+                if server_running:
+                    proceed = messagebox.askokcancel(
+                        "Server läuft",
+                        "Der Server ist noch aktiv. Soll er gestoppt werden?"
+                    )
+                    if not proceed:
+                        return  # Abbruch -> bleib auf Handy-Page
+                    try:
+                        stop_server()  # Server stoppen, bevor wir wechseln
+                    except Exception as e:
+                        handle_error(e)
+                        return  # Falls Fehler, nicht wechseln
+
+            # Seitenwechsel durchführen
+            for _, frame in self.pages.items():
                 frame.pack_forget()
             self.pages[name].pack(fill="both", expand=True)
+            self.current_page = name
 
         def go_home():
             go_to("menu")
