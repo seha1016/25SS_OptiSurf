@@ -17,7 +17,7 @@ import subprocess
 import requests
 import traceback
 
-# --------------------------- Globale Variablen (aus V1) ---------------------------
+# --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
 PORT = 12345
 server_running = False
@@ -57,7 +57,7 @@ P_ALT = [0.0, 1740761935209] # 2. Wert ist timestamp, diesen NICHT ändern!
 P_MIN = P_MIN_DEG / 180.0 * math.pi
 P_MAX = P_MAX_DEG / 180.0 * math.pi
 
-# --------------------------- Helfer & Logik (aus V1, unverändert) ---------------------------
+# --------------------------- Helfer & Logik ---------------------------
 def convert_timestamp(timestamp):
     if len(str(timestamp)) > 10:
         timestamp = timestamp / 1000
@@ -517,8 +517,7 @@ class PlaceholderPage(tk.Frame):
         ttk.Separator(self, orient="horizontal").pack(fill="x", pady=10)
         tk.Button(self, text="Zurück zum Hauptmenü", command=go_home).pack(pady=10)
 
-# --------------------------- Handy-Modus Seite (eingebettete V1-GUI) ---------------------------
-# Alle Widget-Referenzen, die die V1-Logik nutzt, halten wir als globale Variablen
+# --------------------------- Handy-Modus Seite ---------------------------
 log_output = None
 imu_text = None
 status_led_canvas = None
