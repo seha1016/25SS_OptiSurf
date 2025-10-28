@@ -778,6 +778,13 @@ class EditorPage(tk.Frame):
         self.preview_downsample_enabled = False          # Toggle-Zustand (Aus = False)
         self.target_rate_var = tk.DoubleVar(value=60.0)  # Zielfrequenz/FPS für Vorschau & ggf. Export
 
+        # --- Konvertierungs-Vorschau State ---
+        self.conv_visible = False              # wird True nach erstem "Konvertieren"
+        self.conv_cache = None                 # hält letztes Ergebnis für "Speichern"
+        # Struktur conv_cache:
+        # { "raw6": np.ndarray(N,6), "t": np.ndarray(N,), "pry": np.ndarray(N,3),
+        #   "rate_eff": float, "start_s": float, "end_s": float, "name": str }
+
         # === Header (wie bei VR/Handy): Titel links, Zurück-Button rechts ===
         header = tk.Frame(self)
         header.pack(fill="x", padx=10, pady=(10,6))
@@ -836,7 +843,10 @@ class EditorPage(tk.Frame):
         tk.Button(left, text="Zielordner wählen…", command=self._pick_save_folder).pack(anchor="w", pady=(2,6))
         self.output_label = tk.Label(left, text="(kein Zielordner gewählt)", wraplength=420, justify="left")
         self.output_label.pack(anchor="w", pady=(0,8))
-        tk.Button(left, text="Konvertieren & Speichern", command=self._run_convert).pack(anchor="w")
+        btn_save_row = tk.Frame(left)
+        btn_save_row.pack(anchor="w")
+        tk.Button(btn_save_row, text="Konvertieren", command=self._run_convert_only).pack(side="left", padx=(0,6))
+        tk.Button(btn_save_row, text="Speichern", command=self._save_converted).pack(side="left")
         ttk.Separator(left, orient="horizontal").pack(fill="x", pady=6)
 
         # Editor-Log (nur für Editor) – Zeilenindex beachten: jetzt row=3 und row=4
@@ -883,7 +893,31 @@ class EditorPage(tk.Frame):
 
         # Einheiten unter der Vorschau
         units_lbl = tk.Label(right, text="Einheiten:  Accel [m/s²]   Gyro [deg/s]", anchor="w", justify="left")
-        units_lbl.grid(row=2, column=0, sticky="w", pady=(0,6))        
+        units_lbl.grid(row=2, column=0, sticky="w", pady=(0,6))
+
+        # Konvertierungs-Vorschau (Tabelle, anfangs versteckt)
+        self.conv_container = tk.Frame(right)
+        tk.Label(self.conv_container, text="Konvertierung (Roll/Pitch/Yaw)", font=("Arial", 10, "bold")).grid(row=0, column=0, sticky="w")
+
+        conv_frame = tk.Frame(self.conv_container)
+        conv_frame.grid(row=1, column=0, sticky="nsew", pady=(2,4))
+        conv_cols = ("#", "Roll", "Pitch", "Yaw")
+        self.conv_tree = ttk.Treeview(conv_frame, columns=conv_cols, show="headings", height=10)
+        for c in conv_cols:
+            self.conv_tree.heading(c, text=c)
+            w = 56 if c == "#" else 80
+            self.conv_tree.column(c, width=w, anchor="e")
+        conv_scroll = ttk.Scrollbar(conv_frame, orient="vertical", command=self.conv_tree.yview)
+        self.conv_tree.configure(yscroll=conv_scroll.set)
+        self.conv_tree.pack(side="left", fill="both", expand=True)
+        conv_scroll.pack(side="right", fill="y")
+
+        # Einheiten unter der Konvertierungs-Tabelle
+        self.conv_units = tk.Label(self.conv_container, text="Einheiten:  Roll/Pitch/Yaw [deg]", anchor="w", justify="left")
+        self.conv_units.grid(row=2, column=0, sticky="w", pady=(0,6))
+
+        # Start: verstecken
+        self.conv_container.grid_remove()     
 
     # ----- Callbacks -----
     def _pick_input(self):
@@ -908,12 +942,11 @@ class EditorPage(tk.Frame):
         self.output_label.config(text=str(self.save_folder))
         _editor_log(f"📁 Zielordner: {self.save_folder}")
 
-    def _run_convert(self):
+    def _run_convert_only(self):
+        """Lädt Rohdaten, schneidet/optional resampled und berechnet PRY – zeigt Konvertierungs-Tabelle und cached fürs Speichern."""
         try:
             if not self.input_path:
                 raise RuntimeError("Keine Eingabedatei gewählt.")
-            if not self.save_folder:
-                raise RuntimeError("Kein Zielordner gewählt.")
             rate = float(self.rate_var.get())
             start = float(self.start_var.get())
             end   = float(self.end_var.get())
@@ -921,29 +954,57 @@ class EditorPage(tk.Frame):
             if not name:
                 raise RuntimeError("Name darf nicht leer sein.")
 
-            # --- Pipeline: Laden → Zuschneiden → PRY → Speichern ---
+            # 1) Roh laden
             raw6 = self._load_raw6(self.input_path)
+
+            # 2) Clip nach time
             raw6_c, t = crop_by_time(raw6, rate, start, end)
 
+            # 3) Optional: auf Zielfrequenz (wie im Export) – unabhängig vom Toggle:
             target = float(self.target_rate_var.get())
-            rate_to_use = rate
+            rate_eff = rate
             if target > 0 and target < rate:
-                # Auf Zielfrequenz interpolieren – baue die Zeitachse neu
-                ds = self._resample_linear_uniform(raw6_c, rate, target)
-                raw6_c = ds
-                # neue Zeitachse
+                raw6_c = self._resample_linear_uniform(raw6_c, rate, target)
                 n = raw6_c.shape[0]
                 t = np.arange(n, dtype=np.float32) / float(target)
-                rate_to_use = target
-                _editor_log(f"🔻 Export-Resampling: {rate:.1f} Hz → {target:.1f} Hz")
+                rate_eff = target
+                _editor_log(f"🔻 Konvertierung: {rate:.1f} Hz → {target:.1f} Hz")
 
-            # Danach PRY aus dem resampleten Signal neu berechnen
+            # 4) PRY berechnen
             pry = compute_pry(raw6_c, t, alpha=0.98, init_yaw_deg=0.0)
-            out = build_imu_npz(raw6_c, t, pry, name, rate_to_use, start, end, self.save_folder / name)
 
-            _editor_log(f"✅ Gespeichert: {out}")
+            # 5) Cache & UI zeigen
+            self.conv_cache = {
+                "raw6": raw6_c, "t": t, "pry": pry,
+                "rate_eff": rate_eff, "start_s": start, "end_s": end, "name": name
+            }
+            self.conv_visible = True
+            self.conv_container.grid()         # sichtbar machen
+            self.preview_offset_idx = 0        # ab Anfang anzeigen
+            self._refresh_preview()            # füllt auch Konv.-Tabelle synchron
+            _editor_log("✅ Konvertierung abgeschlossen (Vorschau aktualisiert).")
         except Exception as e:
-            _editor_log(f"❌ Fehler: {e}")
+            _editor_log(f"❌ Konvertierung fehlgeschlagen: {e}")
+    
+    def _save_converted(self):
+        """Speichert das zuletzt konvertierte Ergebnis als .imu.npz (Pfad aus linkem Bereich)."""
+        try:
+            if not self.conv_cache:
+                raise RuntimeError("Noch nichts konvertiert. Bitte zuerst 'Konvertieren' klicken.")
+            if not self.save_folder:
+                raise RuntimeError("Kein Zielordner gewählt.")
+
+            cc = self.conv_cache
+            # Achtung: PRY/Zeit/Rate stammen aus Konvertierung (inkl. evtl. Downsampling für Export)
+            out = build_imu_npz(
+                raw6=cc["raw6"], t=cc["t"], pry=cc["pry"],
+                name=cc["name"], rate_hz=cc["rate_eff"],
+                start_s=cc["start_s"], end_s=cc["end_s"],
+                out_path=(self.save_folder / cc["name"])
+            )
+            _editor_log(f"💾 Gespeichert: {out}")
+        except Exception as e:
+            _editor_log(f"❌ Speichern fehlgeschlagen: {e}")    
 
     # ----- Helpers -----
     def _load_raw6(self, path: Path) -> np.ndarray:
@@ -999,6 +1060,9 @@ class EditorPage(tk.Frame):
             for k, r in enumerate(sub, start=i0):
                 rows.append((f"{k:d}",) + tuple(f"{v: .3f}" for v in r.tolist()[:6]))
             self._fill_preview(rows)
+
+            rate_eff = target if (self.preview_downsample_enabled and target > 0 and target < rate) else rate
+            self._refresh_conv_preview(arr_for_preview=arr, rate_eff=rate_eff)
         except Exception as e:
             self._fill_preview([])
             _editor_log(f"❌ Vorschau fehlgeschlagen: {e}")
@@ -1113,6 +1177,44 @@ class EditorPage(tk.Frame):
         self._apply_ds_button_style()
         self.preview_offset_idx = 0     # neu berechnen → von vorne anzeigen
         self._refresh_preview()
+    
+    def _fill_conv_preview(self, rows):
+        """Füllt die Konvertierungs-Tabelle (Zeilennr, Roll, Pitch, Yaw)."""
+        for i in self.conv_tree.get_children():
+            self.conv_tree.delete(i)
+        for row in rows:
+            # Safety auf 4 Spalten (#,R,P,Y)
+            row = row[:4] if len(row) >= 4 else tuple(list(row)+[""]*(4-len(row)))
+            self.conv_tree.insert("", "end", values=row)
+
+    def _refresh_conv_preview(self, arr_for_preview: np.ndarray, rate_eff: float):
+        """
+        Baut die PRY-Anzeige passend zur aktuellen Preview (Clip/DS/Offset/Count).
+        - arr_for_preview: aktuelles (M,6) Array nach Clip & optional DS (wie in _refresh_preview berechnet)
+        - rate_eff: Hz des arr_for_preview
+        """
+        if not self.conv_visible:
+            return
+
+        try:
+            Nshow = int(self.preview_count_var.get())
+            i0 = int(np.clip(self.preview_offset_idx, 0, max(0, arr_for_preview.shape[0]-1)))
+            sub6 = arr_for_preview[i0:i0+Nshow]
+
+            # Lokale Zeitachse ab 0 für diesen Ausschnitt (wie in der Anzeige)
+            t_local = np.arange(sub6.shape[0], dtype=np.float32) / max(rate_eff, 1e-6)
+
+            # PRY berechnen (deg)
+            pry = compute_pry(sub6, t_local, alpha=0.98, init_yaw_deg=0.0)
+            rows = []
+            for k, rpy in enumerate(pry, start=i0):
+                # rpy sind bereits in Grad
+                rows.append((f"{k:d}", f"{rpy[0]: .3f}", f"{rpy[1]: .3f}", f"{rpy[2]: .3f}"))
+            self._fill_conv_preview(rows)
+        except Exception as e:
+            self._fill_conv_preview([])
+            _editor_log(f"❌ Konvertierungs-Vorschau fehlgeschlagen: {e}")
+
 
 
 # --------------------------- VR-Modus Seite ---------------------------
