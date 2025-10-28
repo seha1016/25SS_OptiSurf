@@ -61,6 +61,57 @@ P_ALT = [0.0, 1740761935209] # 2. Wert ist timestamp, diesen NICHT ändern!
 P_MIN = P_MIN_DEG / 180.0 * math.pi
 P_MAX = P_MAX_DEG / 180.0 * math.pi
 
+# --------------------------- Log-Proxy für GUI ---------------------------
+class _GuiMultiLogProxy:
+    def __init__(self):
+        self.vr = None
+        self.handy = None
+
+    # Bind-Methoden, in den Page-ctrs aufrufen
+    def bind_vr(self, widget):
+        self.vr = widget
+
+    def bind_handy(self, widget):
+        self.handy = widget
+
+    # Kompatibel zu tk.Text.insert(index, text)
+    def insert(self, index, text):
+        self._safe_write(self.vr, index, text)
+        self._safe_write(self.handy, index, text)
+
+    # Kompatibel zu tk.Text.see(index)
+    def see(self, index):
+        self._safe_see(self.vr, index)
+        self._safe_see(self.handy, index)
+
+    # interne Helfer (thread-safe via .after)
+    def _safe_write(self, widget, index, text):
+        if widget is None:
+            return
+        try:
+            widget.after(0, lambda: (widget.insert(index, text), widget.see("end")))
+        except Exception:
+            # falls .after noch nicht geht (ganz früher Start): best effort
+            try:
+                widget.insert(index, text)
+                widget.see("end")
+            except Exception:
+                pass
+
+    def _safe_see(self, widget, index):
+        if widget is None:
+            return
+        try:
+            widget.after(0, lambda: widget.see(index))
+        except Exception:
+            try:
+                widget.see(index)
+            except Exception:
+                pass
+
+# Globale Instanz – bleibt für alte Helferfunktionen der bekannte Name
+log_output = _GuiMultiLogProxy()
+
 # --------------------------- Helfer & Logik ---------------------------
 def convert_timestamp(timestamp):
     if len(str(timestamp)) > 10:
@@ -520,17 +571,8 @@ def choose_imu_folder():
         handle_error(e)
 
 def _gui_log(msg: str):
-    global log_output
-    if log_output:
-        # Thread-sicher: UI-Update in den Tkinter-Thread schieben
-        try:
-            log_output.after(0, lambda: (log_output.insert("end", msg + "\n"),
-                                         log_output.see("end")))
-        except Exception:
-            # Fallback, wenn log_output noch nicht initialisiert ist
-            print(msg)
-    else:
-        print(msg)
+    # schreibt automatisch in beide Logs; thread-safe macht der Proxy selbst
+    log_output.insert("end", msg + "\n")
 
 def _get_imu_folder() -> str | None:
     global IMU_DATA_FOLDER
@@ -538,8 +580,12 @@ def _get_imu_folder() -> str | None:
 
 def _set_unity_selection(basename: str):
     global unity_selected_label_var
-    if unity_selected_label_var is not None:
-        unity_selected_label_var.set(basename)
+    try:
+        # hole dir den Tk root: das Label gehört ja zum gleichen Tk
+        root.after(0, lambda: unity_selected_label_var.set(basename))
+    except Exception:
+        if unity_selected_label_var is not None:
+            unity_selected_label_var.set(basename)
 
 # --------------------------- Multipage-Gerüst ---------------------------
 
@@ -573,7 +619,7 @@ class PlaceholderPage(tk.Frame):
         tk.Button(self, text="Zurück zum Hauptmenü", command=go_home).pack(pady=10)
 
 # --------------------------- VR-Modus Seite ---------------------------
-log_output = None
+log_output_vr = None
 imu_text = None
 status_led_canvas = None
 port_entry = None
@@ -738,7 +784,7 @@ class VRModePage(tk.Frame):
         log.see(tk.END)
 
         # global verdrahten
-        log_output = log
+        log_output.bind_vr(log)
 
         fig_local, ax_local = plt.subplots(figsize=(7, 4))
         canvas = FigureCanvasTkAgg(fig_local, master=display_frame)
@@ -752,7 +798,7 @@ class VRModePage(tk.Frame):
         ani = FuncAnimation(fig_local, update_plot, interval=500)
 
 # --------------------------- Handy-Modus Seite ---------------------------
-log_output = None
+log_output_handy = None
 imu_text = None
 status_led_canvas = None
 port_entry = None
@@ -899,7 +945,7 @@ class HandyModePage(tk.Frame):
         log.see(tk.END)
 
         # global verdrahten
-        log_output = log
+        log_output.bind_handy(log)
 
         fig_local, ax_local = plt.subplots(figsize=(7, 4))
         canvas = FigureCanvasTkAgg(fig_local, master=display_frame)
