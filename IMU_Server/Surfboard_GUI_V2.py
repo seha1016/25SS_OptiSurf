@@ -1359,7 +1359,8 @@ class HandyModePage(tk.Frame):
         port_entry.pack(pady=2)
         tk.Button(control_frame_1, text="Port aktualisieren", command=update_port).pack(pady=2)
 
-        ttk.Separator(control_frame_1, orient="horizontal").pack(fill="x", pady=5)
+        ttk.Separator(control_frame_1, orient="horizontal").pack(fill="x", pady=5)        
+        tk.Label(control_frame_1, text="Arduino-Verbindung", font=("Arial", 16)).pack(pady=5)
         tk.Label(control_frame_1, text="Verbindungstyp mit dem Arduino (default: ethernet):").pack(pady=2)
         tk.OptionMenu(control_frame_1, connection_type_var, "ethernet", "serial").pack(pady=2)
 
