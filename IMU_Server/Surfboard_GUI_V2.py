@@ -497,10 +497,10 @@ class MainMenuPage(tk.Frame):
         tk.Label(self, text="Hauptmenü", font=("Arial", 18)).pack(pady=5)
 
         btns = [
-            ("Editor (neu)",      lambda: go_to("editor")),
-            ("Konfiguration (neu)", lambda: go_to("config")),
-            ("VR-Modus (neu)",    lambda: go_to("vr")),
-            ("Handy-Modus (aktuelles Skript)", lambda: go_to("handy")),
+            ("Editor",      lambda: go_to("editor")),
+            ("Konfiguration", lambda: go_to("config")),
+            ("VR-Modus",    lambda: go_to("vr")),
+            ("Handy-Modus", lambda: go_to("handy")),
         ]
         for text, cmd in btns:
             tk.Button(self, text=text, width=35, height=2, command=cmd).pack(pady=10)
@@ -516,6 +516,171 @@ class PlaceholderPage(tk.Frame):
                  font=("Arial", 12)).pack(pady=10)
         ttk.Separator(self, orient="horizontal").pack(fill="x", pady=10)
         tk.Button(self, text="Zurück zum Hauptmenü", command=go_home).pack(pady=10)
+
+# --------------------------- VR-Modus Seite ---------------------------
+log_output = None
+imu_text = None
+status_led_canvas = None
+port_entry = None
+angle_limit_entry = None
+connection_type_var = None
+serial_port_var = None
+baud_rate_var = None
+ip_arduino_var = None
+port_arduino_var = None
+fig = None
+ax = None
+ani = None
+
+class VRModePage(tk.Frame):
+    def __init__(self, master, go_home):
+        super().__init__(master)
+        self.configure(padx=5, pady=5)
+        global connection_type_var, serial_port_var, baud_rate_var, ip_arduino_var, port_arduino_var
+        global log_output, imu_text, status_led_canvas, port_entry, angle_limit_entry
+        global fig, ax, ani
+
+        # Titel + Home
+        header = tk.Frame(self)
+        header.grid(row=0, column=0, columnspan=3, sticky="ew", padx=5, pady=5)
+        
+        title_lbl = tk.Label(header, text="VR-Modus", font=("Arial", 18, "bold"))
+        title_lbl.pack(side="left", pady=5)
+
+        home_btn = tk.Button(header, text="Zurück zum Hauptmenü", command=go_home)
+        home_btn.pack(side="right", padx=5, pady=5)
+
+        # Layout (3 Spalten)
+        self.columnconfigure(0, weight=1)
+        self.columnconfigure(1, weight=1)
+        self.columnconfigure(2, weight=2)
+        self.grid_rowconfigure(1, weight=1)
+
+        control_frame_1 = tk.Frame(self, borderwidth=2, relief="groove")
+        control_frame_1.grid(row=1, column=0, sticky="nsew", padx=5, pady=5)
+
+        control_frame_2 = tk.Frame(self, borderwidth=2, relief="groove")
+        control_frame_2.grid(row=1, column=1, sticky="nsew", padx=5, pady=5)
+
+        display_frame = tk.Frame(self, borderwidth=2, relief="groove")
+        display_frame.grid(row=1, column=2, sticky="nsew", padx=5, pady=5)
+
+        # --- Variablen
+        connection_type_var = tk.StringVar(value="ethernet")
+        serial_port_var = tk.StringVar(value=SERIAL_PORT)
+        baud_rate_var = tk.StringVar(value=str(BAUD_RATE))
+        ip_arduino_var = tk.StringVar(value=IP_ARDUINO)
+        port_arduino_var = tk.StringVar(value=str(PORT_ARDUINO))
+
+        # --- control_frame_1 (IMU-Daten & Arduino)
+        separator_length = 80
+        tk.Label(control_frame_1, text="IMU-Daten", font=("Arial", 16)).pack(pady=5)
+        #tk.Label(control_frame_1, text=f"Server-IP: {get_local_ip()}", font=("Arial", 12)).pack(pady=1)
+        #tk.Label(control_frame_1, text="_" * separator_length).pack(pady=1)
+
+        #tk.Label(control_frame_1, text="Server-Port:").pack(pady=2)
+        #port_entry = tk.Entry(control_frame_1)
+        #port_entry.insert(0, str(PORT))
+        #port_entry.pack(pady=2)
+        #tk.Button(control_frame_1, text="Port aktualisieren", command=update_port).pack(pady=2)
+
+        tk.Label(control_frame_1, text="_" * separator_length).pack(pady=2)
+        tk.Label(control_frame_1, text="Arduino-Verbindung", font=("Arial", 16)).pack(pady=5)
+        tk.Label(control_frame_1, text="Verbindungstyp mit dem Arduino (default: ethernet):").pack(pady=2)
+        tk.OptionMenu(control_frame_1, connection_type_var, "ethernet", "serial").pack(pady=2)
+
+        serial_frame = tk.Frame(control_frame_1)
+        tk.Label(serial_frame, text="Serial Port des Arduinos:").pack(pady=2)
+        tk.Entry(serial_frame, textvariable=serial_port_var).pack(pady=2)
+        tk.Label(serial_frame, text="Baud Rate des Arduinos:").pack(pady=2)
+        tk.Entry(serial_frame, textvariable=baud_rate_var).pack(pady=2)
+        serial_frame.pack(pady=2)
+
+        ethernet_frame = tk.Frame(control_frame_1)
+        tk.Label(ethernet_frame, text="IP-Adresse des Arduinos:").pack(pady=2)
+        tk.Entry(ethernet_frame, textvariable=ip_arduino_var).pack(pady=2)
+        tk.Label(ethernet_frame, text="Port des Arduinos:").pack(pady=2)
+        tk.Entry(ethernet_frame, textvariable=port_arduino_var).pack(pady=2)
+        ethernet_frame.pack(pady=2)
+
+        tk.Button(control_frame_1, text="Verbindungseinstellungen aktualisieren", command=update_connection_settings).pack(pady=2)
+        tk.Label(control_frame_1, text="_" * separator_length).pack(pady=2)
+
+        tk.Button(control_frame_1, text="Mit Arduino verbinden", command=connect_to_arduino).pack(pady=2)
+
+        tk.Label(control_frame_1, text="Arduino-Verbindungsstatus:").pack(pady=2)
+        tk.Label(control_frame_1, text="Grün: Verbunden, Gelb: Noch keine Verbindung, Rot: Fehler").pack(pady=2)
+        status_led = tk.Canvas(control_frame_1, width=30, height=30, bg="yellow")
+        status_led.pack(pady=2)
+        # als global für Status-Update:
+        status_led_canvas = status_led
+
+        tk.Label(control_frame_1, text="_" * separator_length).pack(pady=2)
+        tk.Label(control_frame_1, text="VR-Player Surfboard-Simulator v1.0 ©", font=("Arial", 12)).pack(pady=2)
+        tk.Label(control_frame_1, text="Sommersemester 2025", font=("Arial", 10)).pack(pady=2)
+        tk.Label(control_frame_1, text="Alle Rechte vorbehalten.", font=("Arial", 10)).pack(pady=2)
+        tk.Label(control_frame_1, text="Für den Einsatz in der Forschung und Lehre.", font=("Arial", 10)).pack(pady=2)
+        tk.Label(control_frame_1, text="Bitte beachten Sie die Sicherheitsvorkehrungen.", font=("Arial", 10)).pack(pady=2)
+
+        # --- control_frame_2 (Steuerung)
+        tk.Label(control_frame_2, text="Steuerung des Surfboard-Simulators", font=("Arial", 16)).pack(pady=5)
+        tk.Label(control_frame_2, text="Grundposition: LINAKs auf 0 mm, Cubemars auf 0°.\nAuf Grundposition nur bei verbundenem Arduino und gestopptem Server!").pack(pady=2)
+        tk.Button(control_frame_2, text="Grundposition anfahren", command=drive_to_zero).pack(pady=2)
+
+        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        tk.Label(control_frame_2, text="Winkellimit der Kippung (°):").pack(pady=2)
+        angle_limit_entry = tk.Entry(control_frame_2)
+        angle_limit_entry.insert(0, str(angle_limit_deg))
+        angle_limit_entry.pack(pady=2)
+        tk.Button(control_frame_2, text="Winkellimit aktualisieren", command=update_angle_limit).pack(pady=2)
+
+        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        tk.Button(control_frame_2, text="Spiel starten", command=start_server).pack(pady=2)
+        tk.Button(control_frame_2, text="Spiel stoppen", command=stop_server).pack(pady=2)
+        tk.Button(control_frame_2, text="Log leeren", command=clear_log).pack(pady=2)
+        tk.Button(control_frame_2, text="Beenden", bg="red", fg="white", command=close_application).pack(pady=2)
+
+        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+
+        # IMU Text
+        imu_text_var = tk.StringVar()
+        imu_text_var.set(
+            f"Aktuelle IMU-Werte:\n"
+            f"Roll: {0.0:.2f}°\n"
+            f"Pitch: {0.0:.2f}°\n"
+            f"Yaw: {0.0:.2f}°\n\n"
+            f"Stellwerte:\n"
+            f"1. LINAK: {0.0:.2f} mm\n"
+            f"2. LINAK: {0.0:.2f} mm\n"
+            f"3. LINAK: {0.0:.2f} mm\n"
+            f"Cubemars Winkel: {0.0:.2f}°\n"
+            f"Cubemars Geschwindigkeit: {0.0:.3f}°/s\n"
+        )
+        tk.Label(control_frame_2, textvariable=imu_text_var, font=("Arial", 12)).pack(pady=2)
+
+        # global verdrahten
+        imu_text = imu_text_var
+
+        # --- display_frame (Log + Plot)
+        tk.Label(display_frame, text="Log-Ausgabe", font=("Arial", 16)).pack(pady=5)
+        log = scrolledtext.ScrolledText(display_frame, height=10)
+        log.pack(fill=tk.BOTH, expand=True, pady=5)
+        log.insert(tk.END, "⚠️ Noch keine Verbindung zum Arduino. Bitte verbinden Sie sich über den entsprechenden Button.\n")
+        log.see(tk.END)
+
+        # global verdrahten
+        log_output = log
+
+        fig_local, ax_local = plt.subplots(figsize=(7, 4))
+        canvas = FigureCanvasTkAgg(fig_local, master=display_frame)
+        canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True, pady=5)
+
+        # global für update_plot
+        fig = fig_local
+        ax  = ax_local
+
+        # Animation starten
+        ani = FuncAnimation(fig_local, update_plot, interval=500)
 
 # --------------------------- Handy-Modus Seite ---------------------------
 log_output = None
@@ -544,7 +709,7 @@ class HandyModePage(tk.Frame):
         header = tk.Frame(self)
         header.grid(row=0, column=0, columnspan=3, sticky="ew", padx=5, pady=5)
         
-        title_lbl = tk.Label(header, text="Handy-Modus (aktuelles Skript)", font=("Arial", 18, "bold"))
+        title_lbl = tk.Label(header, text="Handy-Modus", font=("Arial", 18, "bold"))
         title_lbl.pack(side="left", pady=5)
 
         home_btn = tk.Button(header, text="Zurück zum Hauptmenü", command=go_home)
@@ -728,7 +893,7 @@ class App(tk.Tk):
         self.pages["menu"]   = MainMenuPage(self.container, go_to)
         self.pages["editor"] = PlaceholderPage(self.container, "Editor", go_home)
         self.pages["config"] = PlaceholderPage(self.container, "Konfiguration", go_home)
-        self.pages["vr"]     = PlaceholderPage(self.container, "VR-Modus", go_home)
+        self.pages["vr"]     = VRModePage(self.container, go_home)
         self.pages["handy"]  = HandyModePage(self.container, go_home)
 
         # Menüleiste
