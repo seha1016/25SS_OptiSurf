@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 import uvicorn
 import numpy as np
+import ast
 
 API_HOST = "127.0.0.1"
 API_PORT = 8765
@@ -64,27 +65,49 @@ def _load_numpy(path: Path):
         raise RuntimeError("Datei nicht kompatibel. Erstellen mit Editor notwendig!")
 
     try:
+        # Alles NÖTIGE INSIDE 'with' lesen – danach ist die NPZ zu!
         with np.load(path, allow_pickle=False) as z:
             if "data" not in z or "meta" not in z:
                 raise RuntimeError("Fehlende Arrays in NPZ (data/meta).")
             data = z["data"]
-            meta_bytes = z["meta"].tobytes() if hasattr(z["meta"], "tobytes") else z["meta"]
+
+            # --- Meta als String sauber extrahieren ---
+            meta_arr = z["meta"]
+            if isinstance(meta_arr, np.ndarray):
+                if meta_arr.shape == ():
+                    meta_str = str(meta_arr.item())  # 0-d Array → Python-String
+                elif meta_arr.ndim == 1 and meta_arr.size == 1:
+                    meta_str = str(meta_arr[0])
+                else:
+                    raise RuntimeError("Metadaten-Array hat unerwartete Form.")
+            else:
+                meta_str = str(meta_arr)
+
     except Exception as e:
         raise RuntimeError(f"NPZ-Load fehlgeschlagen: {e}")
 
-    # Validierung
+    # --- Validierung außerhalb des 'with' (wir haben ja Strings/Arrays im RAM) ---
     if data.ndim != 2 or data.shape[1] != 11:
         raise RuntimeError("Falsche Datenform. Erwartet (N,11).")
 
-    # meta als JSON prüfen
+    # meta als JSON prüfen (robust gegen Altbestände)
     try:
-        meta = json.loads(meta_bytes.decode("utf-8") if isinstance(meta_bytes, (bytes, bytearray)) else str(meta_bytes))
+        try:
+            meta = json.loads(meta_str)  # bevorzugt: echtes JSON (json.dumps)
+        except json.JSONDecodeError:
+            # Fallback: falls früher mal ein Python-Dict-String gespeichert wurde
+            meta_py = ast.literal_eval(meta_str)
+            if not isinstance(meta_py, dict):
+                raise RuntimeError("Metadaten sind kein Dict.")
+            meta = meta_py
+
         if "rate_hz" not in meta:
             raise RuntimeError("Metadaten unvollständig (rate_hz fehlt).")
     except Exception as e:
         raise RuntimeError(f"Metadaten beschädigt: {e}")
 
     return data
+
 
 def _start_load_job(basename: str) -> str:
     key = _norm_stem(basename)
