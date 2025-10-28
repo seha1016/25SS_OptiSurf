@@ -553,7 +553,7 @@ def list_imu_files():
             fpath = os.path.join(IMU_DATA_FOLDER, fname)
             if os.path.isfile(fpath):
                 ext = os.path.splitext(fname)[1].lower()
-                if ext in ('.csv', '.bin', '.json', '.txt', '.dat', '.log'):
+                if ext in ('.imu.npz'):
                     file_listbox.insert(tk.END, fname)
     except Exception as e:
         handle_error(e)
@@ -669,7 +669,7 @@ def build_imu_npz(raw6: np.ndarray, t: np.ndarray, pry: np.ndarray, name: str,
     if not out_path.name.endswith(".imu.npz"):
         out_path = out_path.parent / (out_path.name + ".imu.npz")
 
-    np.savez_compressed(out_path, data=data, meta=np.array(json.dumps(meta), dtype=np.unicode_))
+    np.savez_compressed(out_path, data=data, meta=np.array(json.dumps(meta), dtype=str))
     return out_path
 
 def run_editor_pipeline(input_path: Path, rate_hz: float, start_s: float, end_s: float,
