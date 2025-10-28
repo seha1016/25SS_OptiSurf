@@ -44,23 +44,37 @@ def _find_matching_file(basename: str) -> Optional[Path]:
     target = _norm_stem(basename)
     for f in folder.iterdir():
         if f.is_file():
-            if _norm_stem(f.stem) == target and f.suffix.lower() in (".csv",".bin",".json",".txt",".dat",".log"):
+            if _norm_stem(f.stem) == target and f.name.endswith(".imu.npz"):
                 return f
     return None
 
 def _load_numpy(path: Path):
-    ext = path.suffix.lower()
-    if ext == ".bin":
-        # TODO: an dein echtes Binärformat anpassen (dtype, shape, endianness)
-        return np.memmap(path, dtype=np.float32, mode="r")
-    elif ext == ".csv":
-        return np.loadtxt(path, delimiter=",", dtype=np.float32, ndmin=1)
-    elif ext == ".json":
-        with open(path, "r", encoding="utf-8") as f:
-            arr = json.load(f)
-        return np.array(arr, dtype=np.float32)
-    else:
-        return np.loadtxt(path, dtype=np.float32, ndmin=1)
+    # Akzeptiere nur das Standardformat
+    if path.suffix.lower() not in (".npz",) or not path.name.endswith(".imu.npz"):
+        raise RuntimeError("Datei nicht kompatibel. Erstellen mit Editor notwendig!")
+
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            if "data" not in z or "meta" not in z:
+                raise RuntimeError("Fehlende Arrays in NPZ (data/meta).")
+            data = z["data"]
+            meta_bytes = z["meta"].tobytes() if hasattr(z["meta"], "tobytes") else z["meta"]
+    except Exception as e:
+        raise RuntimeError(f"NPZ-Load fehlgeschlagen: {e}")
+
+    # Validierung
+    if data.ndim != 2 or data.shape[1] != 11:
+        raise RuntimeError("Falsche Datenform. Erwartet (N,11).")
+
+    # meta als JSON prüfen
+    try:
+        meta = json.loads(meta_bytes.decode("utf-8") if isinstance(meta_bytes, (bytes, bytearray)) else str(meta_bytes))
+        if "rate_hz" not in meta:
+            raise RuntimeError("Metadaten unvollständig (rate_hz fehlt).")
+    except Exception as e:
+        raise RuntimeError(f"Metadaten beschädigt: {e}")
+
+    return data
 
 def _start_load_job(basename: str) -> str:
     key = _norm_stem(basename)

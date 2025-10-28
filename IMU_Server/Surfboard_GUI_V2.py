@@ -10,7 +10,7 @@ from tkinter import filedialog
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-import numpy as np
+import numpy as np, json, struct, time
 import serial
 import math
 from datetime import datetime, timezone
@@ -18,6 +18,8 @@ import subprocess
 import requests
 import traceback
 import os
+from pathlib import Path
+from typing import Tuple
 from python_rest_api import start_rest_api_in_thread, set_hooks
 
 # --------------------------- Globale Variablen ---------------------------
@@ -570,6 +572,127 @@ def choose_imu_folder():
     except Exception as e:
         handle_error(e)
 
+def load_raw_imu_bin(path: Path) -> np.ndarray:
+    # ESP32: float32 little-endian, 6er-Gruppen: AccelX,Y,Z, GyroX,Y,Z (deg/s)
+    data = np.fromfile(path, dtype='<f4')
+    if data.size % 6 != 0:
+        raise RuntimeError(f"BIN-Länge nicht durch 6 teilbar ({data.size}).")
+    return data.reshape((-1, 6)).astype(np.float32, copy=False)
+
+def load_raw_imu_csv(path: Path) -> np.ndarray:
+    # Erwartet 6 Spalten in Reihenfolge wie oben; Kopf erlaubt
+    try:
+        arr = np.loadtxt(path, delimiter=',', dtype=np.float32, skiprows=1)
+    except Exception:
+        arr = np.loadtxt(path, delimiter=',', dtype=np.float32)
+    if arr.ndim == 1:
+        arr = arr.reshape(1, -1)
+    if arr.shape[1] != 6:
+        raise RuntimeError(f"CSV hat {arr.shape[1]} Spalten, erwartet 6.")
+    return arr
+
+def crop_by_time(raw6: np.ndarray, rate_hz: float, start_s: float, end_s: float) -> Tuple[np.ndarray, np.ndarray]:
+    n = raw6.shape[0]
+    t = np.arange(n, dtype=np.float32) / float(rate_hz)
+    start_s = max(0.0, float(start_s))
+    end_s = float(end_s) if end_s > 0 else t[-1]
+    if end_s <= start_s:
+        raise RuntimeError("end_s muss > start_s sein.")
+    i0 = int(np.floor(start_s * rate_hz))
+    i1 = int(np.ceil(end_s * rate_hz))
+    i0 = np.clip(i0, 0, n)
+    i1 = np.clip(i1, 0, n)
+    if i1 <= i0:
+        raise RuntimeError("Ausschnitt leer.")
+    return raw6[i0:i1], t[i0:i1] - t[i0]  # Zeit ab 0
+
+def compute_pry(raw6: np.ndarray, t: np.ndarray, alpha: float = 0.98, init_yaw_deg: float = 0.0) -> np.ndarray:
+    """
+    Complementary Filter:
+    - Gyro in deg/s, dt in s → Integration in deg
+    - Accel → Roll/Pitch aus Gravitation (keine Yaw-Stütze ohne Magnetometer)
+    """
+    ax, ay, az = raw6[:,0], raw6[:,1], raw6[:,2]
+    gx, gy, gz = raw6[:,3], raw6[:,4], raw6[:,5]  # deg/s
+
+    # dt
+    dt = np.diff(t, prepend=t[0])
+    dt[0] = dt[1] if dt.size > 1 else 1e-3
+
+    # Accel-Estimate (Rad → Deg)
+    eps = 1e-6
+    roll_acc  = np.degrees(np.arctan2(ay, np.sign(az)*np.maximum(np.abs(az), eps)))
+    pitch_acc = np.degrees(np.arctan2(-ax, np.sqrt(ay*ay + az*az) + eps))
+
+    # Integrationsspeicher
+    roll  = np.zeros_like(ax, dtype=np.float32)
+    pitch = np.zeros_like(ax, dtype=np.float32)
+    yaw   = np.zeros_like(ax, dtype=np.float32)
+    yaw[0] = float(init_yaw_deg)
+
+    # Initialisierung: ersten Messpunkt an Accel anlehnen
+    roll[0]  = roll_acc[0]
+    pitch[0] = pitch_acc[0]
+
+    for i in range(1, len(ax)):
+        # Pure Gyro-Integration (deg)
+        roll_gyro  = roll[i-1]  + gx[i] * dt[i]
+        pitch_gyro = pitch[i-1] + gy[i] * dt[i]
+        yaw[i]     = yaw[i-1]   + gz[i] * dt[i]  # driftet ohne Magnetometer
+
+        # Complementary: Gyro hochpass / Accel tiefpass
+        roll[i]  = alpha*roll_gyro  + (1.0-alpha)*roll_acc[i]
+        pitch[i] = alpha*pitch_gyro + (1.0-alpha)*pitch_acc[i]
+
+    return np.stack([roll, pitch, yaw], axis=1).astype(np.float32)
+
+def build_imu_npz(raw6: np.ndarray, t: np.ndarray, pry: np.ndarray, name: str,
+                  rate_hz: float, start_s: float, end_s: float, out_path: Path):
+    n = raw6.shape[0]
+    sample_id = np.arange(n, dtype=np.float32)
+    data = np.concatenate([
+        sample_id.reshape(-1,1),
+        t.reshape(-1,1).astype(np.float32),
+        raw6.astype(np.float32),
+        pry.astype(np.float32)
+    ], axis=1).astype(np.float32, copy=False)  # (N, 11)
+
+    meta = {
+        "rate_hz": float(rate_hz),
+        "start_s": float(start_s),
+        "end_s": float(end_s),
+        "name": str(name),
+        "created_iso": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "source": "ESP32_BIN|CSV"
+    }
+    out_path = out_path.with_suffix("")  # falls Nutzer .npz vergisst
+    if not out_path.name.endswith(".imu.npz"):
+        out_path = out_path.parent / (out_path.name + ".imu.npz")
+
+    np.savez_compressed(out_path, data=data, meta=np.array(json.dumps(meta), dtype=np.unicode_))
+    return out_path
+
+def run_editor_pipeline(input_path: Path, rate_hz: float, start_s: float, end_s: float,
+                        clip_name: str, save_folder: Path, init_yaw_deg: float = 0.0):
+    # 1) Laden
+    if input_path.suffix.lower() == ".bin":
+        raw6 = load_raw_imu_bin(input_path)
+    elif input_path.suffix.lower() == ".csv":
+        raw6 = load_raw_imu_csv(input_path)
+    else:
+        raise RuntimeError("Nur BIN oder CSV als Rohformat unterstützt.")
+
+    # 2) Zuschneiden
+    raw6_c, t = crop_by_time(raw6, rate_hz, start_s, end_s)
+
+    # 3) PRY
+    pry = compute_pry(raw6_c, t, alpha=0.98, init_yaw_deg=init_yaw_deg)
+
+    # 4) Speichern
+    out_path = save_folder / clip_name
+    final_path = build_imu_npz(raw6_c, t, pry, clip_name, rate_hz, start_s, end_s, out_path)
+    return final_path
+
 def _gui_log(msg: str):
     # schreibt automatisch in beide Logs; thread-safe macht der Proxy selbst
     log_output.insert("end", msg + "\n")
@@ -617,6 +740,195 @@ class PlaceholderPage(tk.Frame):
                  font=("Arial", 12)).pack(pady=10)
         ttk.Separator(self, orient="horizontal").pack(fill="x", pady=10)
         tk.Button(self, text="Zurück zum Hauptmenü", command=go_home).pack(pady=10)
+
+# --------------------------- Editor Seite ---------------------------
+log_output_editor = None
+
+def _editor_log(msg: str):
+    """Nur in den Editor-Log schreiben."""
+    global log_output_editor
+    if log_output_editor is not None:
+        try:
+            log_output_editor.after(
+                0, lambda: (log_output_editor.insert("end", msg + "\n"),
+                            log_output_editor.see("end"))
+            )
+        except Exception:
+            print(msg)
+    else:
+        print(msg)
+
+class EditorPage(tk.Frame):
+    def __init__(self, parent, go_home, **kwargs):
+        super().__init__(parent, **kwargs)
+        self.go_home = go_home
+
+        # State
+        self.input_path: Path | None = None
+        self.save_folder: Path | None = None
+        self.rate_var  = tk.DoubleVar(value=120.0)
+        self.start_var = tk.DoubleVar(value=0.0)
+        self.end_var   = tk.DoubleVar(value=0.0)   # 0 = bis Ende
+        self.name_var  = tk.StringVar(value="MyClip")
+
+        # === Header (wie bei VR/Handy): Titel links, Zurück-Button rechts ===
+        header = tk.Frame(self)
+        header.pack(fill="x", padx=10, pady=(10,6))
+        tk.Label(header, text="Editor", font=("Arial", 16, "bold")).pack(side="left")
+        tk.Button(header, text="Zurück zum Hauptmenü", command=self.go_home).pack(side="right")
+
+        # === Hauptbereich: 2 Spalten ===
+        body = tk.Frame(self)
+        body.pack(fill="both", expand=True, padx=10, pady=10)
+        body.columnconfigure(0, weight=1, uniform="cols")
+        body.columnconfigure(1, weight=1, uniform="cols")
+
+        # ---------- Linke Spalte ----------
+        left = tk.Frame(body)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0,8))
+
+        # Rohdatei wählen
+        tk.Label(left, text="Rohdatei (BIN/CSV) wählen", font=("Arial", 10, "bold")).pack(anchor="w")
+        tk.Button(left, text="Datei wählen…", command=self._pick_input).pack(anchor="w", pady=(2,6))
+        self.input_label = tk.Label(left, text="(keine Datei gewählt)", wraplength=420, justify="left")
+        self.input_label.pack(anchor="w", pady=(0,8))
+
+        ttk.Separator(left, orient="horizontal").pack(fill="x", pady=6)
+
+        # Editor-Parameter
+        tk.Label(left, text="Parameter", font=("Arial", 10, "bold")).pack(anchor="w", pady=(0,4))
+        form = tk.Frame(left)
+        form.pack(anchor="w")
+        tk.Label(form, text="Sampling Rate [Hz]", width=18, anchor="w").grid(row=0, column=0, sticky="w")
+        tk.Entry(form, textvariable=self.rate_var, width=10).grid(row=0, column=1, sticky="w", padx=(6,0))
+        tk.Label(form, text="Start [s]", width=18, anchor="w").grid(row=1, column=0, sticky="w", pady=(4,0))
+        tk.Entry(form, textvariable=self.start_var, width=10).grid(row=1, column=1, sticky="w", padx=(6,0), pady=(4,0))
+        tk.Label(form, text="Ende [s] (0 = Ende)", width=18, anchor="w").grid(row=2, column=0, sticky="w", pady=(4,0))
+        tk.Entry(form, textvariable=self.end_var, width=10).grid(row=2, column=1, sticky="w", padx=(6,0), pady=(4,0))
+        tk.Label(form, text="Name", width=18, anchor="w").grid(row=3, column=0, sticky="w", pady=(4,0))
+        tk.Entry(form, textvariable=self.name_var, width=28).grid(row=3, column=1, sticky="w", padx=(6,0), pady=(4,0))
+
+        ttk.Separator(left, orient="horizontal").pack(fill="x", pady=6)
+
+        # Zielordner & Speichern
+        tk.Label(left, text="Ziel", font=("Arial", 10, "bold")).pack(anchor="w")
+        tk.Button(left, text="Zielordner wählen…", command=self._pick_save_folder).pack(anchor="w", pady=(2,6))
+        self.output_label = tk.Label(left, text="(kein Zielordner gewählt)", wraplength=420, justify="left")
+        self.output_label.pack(anchor="w", pady=(0,8))
+        tk.Button(left, text="Konvertieren & Speichern", command=self._run_convert).pack(anchor="w")
+
+        # ---------- Rechte Spalte ----------
+        right = tk.Frame(body)
+        right.grid(row=0, column=1, sticky="nsew", padx=(8,0))
+        right.rowconfigure(1, weight=1)  # Tabelle wächst
+        right.rowconfigure(3, weight=1)  # Log wächst
+        right.columnconfigure(0, weight=1)
+
+        # Dateivorschau (Tabelle)
+        tk.Label(right, text="Vorschau", font=("Arial", 10, "bold")).grid(row=0, column=0, sticky="w")
+        preview_frame = tk.Frame(right)
+        preview_frame.grid(row=1, column=0, sticky="nsew", pady=(2,8))
+        cols = ("AccelX","AccelY","AccelZ","GyroX","GyroY","GyroZ")
+        self.preview = ttk.Treeview(preview_frame, columns=cols, show="headings", height=8)
+        for c in cols:
+            self.preview.heading(c, text=c)
+            self.preview.column(c, width=80, anchor="e")
+        yscroll = ttk.Scrollbar(preview_frame, orient="vertical", command=self.preview.yview)
+        self.preview.configure(yscroll=yscroll.set)
+        self.preview.pack(side="left", fill="both", expand=True)
+        yscroll.pack(side="right", fill="y")
+
+        # Editor-Log (nur für Editor)
+        tk.Label(right, text="Editor-Log", font=("Arial", 10, "bold")).grid(row=2, column=0, sticky="w", pady=(4,0))
+        log_frame = tk.Frame(right)
+        log_frame.grid(row=3, column=0, sticky="nsew")
+        txt = tk.Text(log_frame, height=10)
+        txt.pack(side="left", fill="both", expand=True)
+        scr = ttk.Scrollbar(log_frame, orient="vertical", command=txt.yview)
+        scr.pack(side="right", fill="y")
+        txt.configure(yscrollcommand=scr.set)
+
+        # diesen Text als Editor-Log global registrieren
+        global log_output_editor
+        log_output_editor = txt
+
+    # ----- Callbacks -----
+    def _pick_input(self):
+        p = filedialog.askopenfilename(
+            title="Rohdatei wählen",
+            filetypes=[("Rohdaten","*.bin;*.csv"), ("BIN","*.bin"), ("CSV","*.csv"), ("Alle","*.*")]
+        )
+        if not p:
+            return
+        path = Path(p)
+        self.input_path = path
+        self.input_label.config(text=str(path))
+        _editor_log(f"📥 Eingabe: {path}")
+        # Vorschau befüllen
+        try:
+            rows = self._preview_rows(path)
+            self._fill_preview(rows)
+        except Exception as e:
+            self._fill_preview([])  # leeren
+            _editor_log(f"❌ Vorschau fehlgeschlagen: {e}")
+
+    def _pick_save_folder(self):
+        d = filedialog.askdirectory(title="Zielordner wählen")
+        if not d:
+            return
+        self.save_folder = Path(d)
+        self.output_label.config(text=str(self.save_folder))
+        _editor_log(f"📁 Zielordner: {self.save_folder}")
+
+    def _run_convert(self):
+        try:
+            if not self.input_path:
+                raise RuntimeError("Keine Eingabedatei gewählt.")
+            if not self.save_folder:
+                raise RuntimeError("Kein Zielordner gewählt.")
+            rate = float(self.rate_var.get())
+            start = float(self.start_var.get())
+            end   = float(self.end_var.get())
+            name  = self.name_var.get().strip()
+            if not name:
+                raise RuntimeError("Name darf nicht leer sein.")
+
+            # --- Pipeline: Laden → Zuschneiden → PRY → Speichern ---
+            raw6 = self._load_raw6(self.input_path)
+            raw6_c, t = crop_by_time(raw6, rate, start, end)
+            pry = compute_pry(raw6_c, t, alpha=0.98, init_yaw_deg=0.0)
+            out = build_imu_npz(raw6_c, t, pry, name, rate, start, end, self.save_folder / name)
+
+            _editor_log(f"✅ Gespeichert: {out}")
+        except Exception as e:
+            _editor_log(f"❌ Fehler: {e}")
+
+    # ----- Helpers -----
+    def _load_raw6(self, path: Path) -> np.ndarray:
+        ext = path.suffix.lower()
+        if ext == ".bin":
+            return load_raw_imu_bin(path)
+        elif ext == ".csv":
+            return load_raw_imu_csv(path)
+        else:
+            raise RuntimeError("Nur BIN/CSV als Rohformat unterstützt.")
+
+    def _preview_rows(self, path: Path, max_rows=12):
+        arr = self._load_raw6(path)
+        arr = arr[:max_rows]
+        # Rundung fürs UI
+        rows = []
+        for r in arr:
+            rows.append(tuple(f"{v: .3f}" for v in r.tolist()))
+        return rows
+
+    def _fill_preview(self, rows):
+        for i in self.preview.get_children():
+            self.preview.delete(i)
+        for row in rows:
+            # Falls Zeilen nicht 6 Spalten haben, truncaten/padden
+            row = row[:6] if len(row) >= 6 else tuple(list(row)+[""]*(6-len(row)))
+            self.preview.insert("", "end", values=row)
 
 # --------------------------- VR-Modus Seite ---------------------------
 log_output_vr = None
@@ -1003,7 +1315,7 @@ class App(tk.Tk):
 
         # Seiten erzeugen
         self.pages["menu"]   = MainMenuPage(self.container, go_to)
-        self.pages["editor"] = PlaceholderPage(self.container, "Editor", go_home)
+        self.pages["editor"] = EditorPage(self.container, go_home)
         self.pages["config"] = PlaceholderPage(self.container, "Konfiguration", go_home)
         self.pages["vr"]     = VRModePage(self.container, go_home)
         self.pages["handy"]  = HandyModePage(self.container, go_home)
