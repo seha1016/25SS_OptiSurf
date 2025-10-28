@@ -33,6 +33,16 @@ _name2job: Dict[str, str] = {}      # basename -> job_id
 def _norm_stem(name: str) -> str:
     return Path(name).stem.casefold()
 
+def _basename_for_match(f: Path) -> str:
+    """liefert den Vergleichsbasisnamen:
+       - für foo.imu.npz -> 'foo'
+       - sonst -> stem()
+    """
+    name = f.name
+    if name.lower().endswith(".imu.npz"):
+        return name[:-8].casefold()
+    return f.stem.casefold()
+
 def _imu_folder() -> Optional[Path]:
     f = _get_folder_hook()
     return Path(f) if f and os.path.isdir(f) else None
@@ -43,8 +53,8 @@ def _find_matching_file(basename: str) -> Optional[Path]:
         return None
     target = _norm_stem(basename)
     for f in folder.iterdir():
-        if f.is_file():
-            if _norm_stem(f.stem) == target and f.name.endswith(".imu.npz"):
+        if f.is_file() and f.name.lower().endswith(".imu.npz"):
+            if _basename_for_match(f) == target:
                 return f
     return None
 
@@ -123,7 +133,13 @@ def check(name: str):
     exists = f is not None
     if exists: _log(f"🧭 CHECK: Match gefunden → {f.name}")
     else:      _log(f"🧭 CHECK: Kein Match für Basename '{name}'")
-    return {"exists": exists, "matched_file": f.name if f else None}
+    return {
+        "exists": exists,
+        "matched_file": f.name if f else None,
+        # camelCase-Spiegel für Unity-Serialisierung
+        "ok": exists,
+        "matchedFile": f.name if f else None
+    }
 
 @app.post("/load")
 def load(inp: LoadIn):

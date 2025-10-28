@@ -551,10 +551,8 @@ def list_imu_files():
             return
         for fname in sorted(os.listdir(IMU_DATA_FOLDER)):
             fpath = os.path.join(IMU_DATA_FOLDER, fname)
-            if os.path.isfile(fpath):
-                ext = os.path.splitext(fname)[1].lower()
-                if ext in ('.imu.npz'):
-                    file_listbox.insert(tk.END, fname)
+            if os.path.isfile(fpath) and fname.lower().endswith(".imu.npz"):
+                file_listbox.insert(tk.END, fname)
     except Exception as e:
         handle_error(e)
 
