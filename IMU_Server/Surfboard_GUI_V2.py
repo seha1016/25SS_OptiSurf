@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import scrolledtext
 import tkinter.messagebox as messagebox
 from tkinter import ttk
+from tkinter import filedialog
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -16,6 +17,7 @@ from datetime import datetime, timezone
 import subprocess
 import requests
 import traceback
+import os
 
 # --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
@@ -32,6 +34,7 @@ IP_ARDUINO = "192.168.0.123"
 PORT_ARDUINO = 80
 URL_SEND = True
 TIMESTAMP = 0
+IMU_DATA_FOLDER = "Aktuell kein Ordner ausgewählt..."
 
 # Standard-Winkellimit (in Grad)
 angle_limit_deg = 13
@@ -487,6 +490,34 @@ def handle_error(exception):
         log_output.see(tk.END)
     messagebox.showerror("Fehler", f"{error_message}\n\nDetails:\n{error_details}")
 
+def list_imu_files():
+    try:
+        file_listbox.delete(0, tk.END)
+        if not os.path.isdir(IMU_DATA_FOLDER):
+            return
+        for fname in sorted(os.listdir(IMU_DATA_FOLDER)):
+            fpath = os.path.join(IMU_DATA_FOLDER, fname)
+            if os.path.isfile(fpath):
+                ext = os.path.splitext(fname)[1].lower()
+                if ext in ('.csv', '.bin', '.json', '.txt', '.dat', '.log'):
+                    file_listbox.insert(tk.END, fname)
+    except Exception as e:
+        handle_error(e)
+
+def choose_imu_folder():
+    global IMU_DATA_FOLDER
+    try:
+        folder = filedialog.askdirectory(initialdir=IMU_DATA_FOLDER or os.getcwd(), title="Ordner mit IMU-Daten wählen")
+        if folder:
+            IMU_DATA_FOLDER = folder
+            imu_folder_label.config(text=IMU_DATA_FOLDER)
+            list_imu_files()
+            if log_output:
+                log_output.insert(tk.END, f"🔄 IMU-Ordner geändert: {IMU_DATA_FOLDER}\n")
+                log_output.see(tk.END)
+    except Exception as e:
+        handle_error(e)
+
 # --------------------------- Multipage-Gerüst ---------------------------
 
 class MainMenuPage(tk.Frame):
@@ -539,6 +570,10 @@ class VRModePage(tk.Frame):
         global connection_type_var, serial_port_var, baud_rate_var, ip_arduino_var, port_arduino_var
         global log_output, imu_text, status_led_canvas, port_entry, angle_limit_entry
         global fig, ax, ani
+        global IMU_DATA_FOLDER, file_listbox, imu_folder_label
+
+        if "IMU_DATA_FOLDER" not in globals():
+            IMU_DATA_FOLDER = os.getcwd() 
 
         # Titel + Home
         header = tk.Frame(self)
@@ -575,14 +610,19 @@ class VRModePage(tk.Frame):
         # --- control_frame_1 (IMU-Daten & Arduino)
         separator_length = 80
         tk.Label(control_frame_1, text="IMU-Daten", font=("Arial", 16)).pack(pady=5)
-        #tk.Label(control_frame_1, text=f"Server-IP: {get_local_ip()}", font=("Arial", 12)).pack(pady=1)
-        #tk.Label(control_frame_1, text="_" * separator_length).pack(pady=1)
+        imu_folder_label = tk.Label(control_frame_1, text=IMU_DATA_FOLDER, font=("Arial", 10), wraplength=220, justify="left")
+        imu_folder_label.pack(pady=2)
+        tk.Button(control_frame_1, text="Ordner wählen", command=choose_imu_folder).pack(pady=2)
 
-        #tk.Label(control_frame_1, text="Server-Port:").pack(pady=2)
-        #port_entry = tk.Entry(control_frame_1)
-        #port_entry.insert(0, str(PORT))
-        #port_entry.pack(pady=2)
-        #tk.Button(control_frame_1, text="Port aktualisieren", command=update_port).pack(pady=2)
+        listbox_frame = tk.Frame(control_frame_1)
+        listbox_frame.pack(fill="both", expand=False, pady=4)
+        file_listbox = tk.Listbox(listbox_frame, height=8, width=35, activestyle="none")
+        file_listbox.pack(side="left", fill="both", expand=True)
+        file_scroll = tk.Scrollbar(listbox_frame, orient="vertical", command=file_listbox.yview)
+        file_scroll.pack(side="right", fill="y")
+        file_listbox.config(yscrollcommand=file_scroll.set)
+
+        list_imu_files()
 
         tk.Label(control_frame_1, text="_" * separator_length).pack(pady=2)
         tk.Label(control_frame_1, text="Arduino-Verbindung", font=("Arial", 16)).pack(pady=5)
@@ -614,13 +654,6 @@ class VRModePage(tk.Frame):
         status_led.pack(pady=2)
         # als global für Status-Update:
         status_led_canvas = status_led
-
-        tk.Label(control_frame_1, text="_" * separator_length).pack(pady=2)
-        tk.Label(control_frame_1, text="VR-Player Surfboard-Simulator v1.0 ©", font=("Arial", 12)).pack(pady=2)
-        tk.Label(control_frame_1, text="Sommersemester 2025", font=("Arial", 10)).pack(pady=2)
-        tk.Label(control_frame_1, text="Alle Rechte vorbehalten.", font=("Arial", 10)).pack(pady=2)
-        tk.Label(control_frame_1, text="Für den Einsatz in der Forschung und Lehre.", font=("Arial", 10)).pack(pady=2)
-        tk.Label(control_frame_1, text="Bitte beachten Sie die Sicherheitsvorkehrungen.", font=("Arial", 10)).pack(pady=2)
 
         # --- control_frame_2 (Steuerung)
         tk.Label(control_frame_2, text="Steuerung des Surfboard-Simulators", font=("Arial", 16)).pack(pady=5)
@@ -660,6 +693,10 @@ class VRModePage(tk.Frame):
 
         # global verdrahten
         imu_text = imu_text_var
+        
+        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        tk.Label(control_frame_2, text="VR-Player Surfboard-Simulator v1.0 ©", font=("Arial", 12)).pack(pady=2)
+        tk.Label(control_frame_2, text="Bitte beachten Sie die Sicherheitsvorkehrungen.", font=("Arial", 10)).pack(pady=2)
 
         # --- display_frame (Log + Plot)
         tk.Label(display_frame, text="Log-Ausgabe", font=("Arial", 16)).pack(pady=5)
@@ -777,14 +814,7 @@ class HandyModePage(tk.Frame):
         status_led = tk.Canvas(control_frame_1, width=30, height=30, bg="yellow")
         status_led.pack(pady=2)
         # als global für Status-Update:
-        status_led_canvas = status_led
-
-        tk.Label(control_frame_1, text="_" * separator_length).pack(pady=2)
-        tk.Label(control_frame_1, text="IMU Server Surfboard-Simulator v1.0 ©", font=("Arial", 12)).pack(pady=2)
-        tk.Label(control_frame_1, text="Sommersemester 2025", font=("Arial", 10)).pack(pady=2)
-        tk.Label(control_frame_1, text="Alle Rechte vorbehalten.", font=("Arial", 10)).pack(pady=2)
-        tk.Label(control_frame_1, text="Für den Einsatz in der Forschung und Lehre.", font=("Arial", 10)).pack(pady=2)
-        tk.Label(control_frame_1, text="Bitte beachten Sie die Sicherheitsvorkehrungen.", font=("Arial", 10)).pack(pady=2)
+        status_led_canvas = status_led       
 
         # --- control_frame_2 (Steuerung)
         tk.Label(control_frame_2, text="Steuerung des Surfboard-Simulators", font=("Arial", 16)).pack(pady=5)
@@ -824,6 +854,10 @@ class HandyModePage(tk.Frame):
 
         # global verdrahten
         imu_text = imu_text_var
+
+        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        tk.Label(control_frame_2, text="IMU Server Surfboard-Simulator v1.0 ©", font=("Arial", 12)).pack(pady=2)
+        tk.Label(control_frame_2, text="Bitte beachten Sie die Sicherheitsvorkehrungen.", font=("Arial", 10)).pack(pady=2)
 
         # --- display_frame (Log + Plot)
         tk.Label(display_frame, text="Log-Ausgabe", font=("Arial", 16)).pack(pady=5)
