@@ -766,10 +766,14 @@ class EditorPage(tk.Frame):
         # State
         self.input_path: Path | None = None
         self.save_folder: Path | None = None
-        self.rate_var  = tk.DoubleVar(value=120.0)
+        self.rate_var  = tk.DoubleVar(value=1000.0)
         self.start_var = tk.DoubleVar(value=0.0)
         self.end_var   = tk.DoubleVar(value=0.0)   # 0 = bis Ende
         self.name_var  = tk.StringVar(value="MyClip")
+
+        # --- Vorschau-Steuerung ---
+        self.preview_count_var = tk.IntVar(value=100)   # Dropdown: 10 / 100 / 1000
+        self.preview_offset_idx = 0                    # Startindex in der Vorschau (Reset = 0)
 
         # === Header (wie bei VR/Handy): Titel links, Zurück-Button rechts ===
         header = tk.Frame(self)
@@ -807,6 +811,10 @@ class EditorPage(tk.Frame):
         tk.Entry(form, textvariable=self.end_var, width=10).grid(row=2, column=1, sticky="w", padx=(6,0), pady=(4,0))
         tk.Label(form, text="Name", width=18, anchor="w").grid(row=3, column=0, sticky="w", pady=(4,0))
         tk.Entry(form, textvariable=self.name_var, width=28).grid(row=3, column=1, sticky="w", padx=(6,0), pady=(4,0))
+        btns = tk.Frame(left)
+        btns.pack(anchor="w", pady=(6,0))
+        tk.Button(btns, text="Zeige in Tabelle", command=self._preview_clip).pack(side="left", padx=(0,6))
+        tk.Button(btns, text="Resete Tabelle", command=self._preview_reset).pack(side="left")
 
         ttk.Separator(left, orient="horizontal").pack(fill="x", pady=6)
 
@@ -825,30 +833,41 @@ class EditorPage(tk.Frame):
         right.columnconfigure(0, weight=1)
 
         # Dateivorschau (Tabelle)
-        tk.Label(right, text="Vorschau", font=("Arial", 10, "bold")).grid(row=0, column=0, sticky="w")
+        top_preview = tk.Frame(right)
+        top_preview.grid(row=0, column=0, sticky="ew")
+        tk.Label(top_preview, text="Vorschau", font=("Arial", 10, "bold")).pack(anchor="w")
+
+        tk.Label(top_preview, text=" Zeilen: ").pack(side="right")
+        opt = ttk.OptionMenu(top_preview, self.preview_count_var, self.preview_count_var.get(), 10, 100, 1000, command=lambda *_: self._refresh_preview())
+        opt.pack(side="right")
+
         preview_frame = tk.Frame(right)
-        preview_frame.grid(row=1, column=0, sticky="nsew", pady=(2,8))
-        cols = ("AccelX","AccelY","AccelZ","GyroX","GyroY","GyroZ")
-        self.preview = ttk.Treeview(preview_frame, columns=cols, show="headings", height=8)
+        preview_frame.grid(row=1, column=0, sticky="nsew", pady=(2,4))
+        cols = ("#", "AccelX","AccelY","AccelZ","GyroX","GyroY","GyroZ")
+        self.preview = ttk.Treeview(preview_frame, columns=cols, show="headings", height=12)
         for c in cols:
             self.preview.heading(c, text=c)
-            self.preview.column(c, width=80, anchor="e")
+            w = 56 if c == "#" else 80
+            self.preview.column(c, width=w, anchor="e")
         yscroll = ttk.Scrollbar(preview_frame, orient="vertical", command=self.preview.yview)
         self.preview.configure(yscroll=yscroll.set)
         self.preview.pack(side="left", fill="both", expand=True)
         yscroll.pack(side="right", fill="y")
 
-        # Editor-Log (nur für Editor)
-        tk.Label(right, text="Editor-Log", font=("Arial", 10, "bold")).grid(row=2, column=0, sticky="w", pady=(4,0))
+        # Einheiten unter der Vorschau
+        units_lbl = tk.Label(right, text="Einheiten:  Accel [m/s²]   Gyro [deg/s]", anchor="w", justify="left")
+        units_lbl.grid(row=2, column=0, sticky="w", pady=(0,6))
+
+        # Editor-Log (nur für Editor) – Zeilenindex beachten: jetzt row=3 und row=4
+        tk.Label(right, text="Editor-Log", font=("Arial", 10, "bold")).grid(row=3, column=0, sticky="w", pady=(4,0))
         log_frame = tk.Frame(right)
-        log_frame.grid(row=3, column=0, sticky="nsew")
+        log_frame.grid(row=4, column=0, sticky="nsew")
         txt = tk.Text(log_frame, height=10)
         txt.pack(side="left", fill="both", expand=True)
         scr = ttk.Scrollbar(log_frame, orient="vertical", command=txt.yview)
         scr.pack(side="right", fill="y")
         txt.configure(yscrollcommand=scr.set)
 
-        # diesen Text als Editor-Log global registrieren
         global log_output_editor
         log_output_editor = txt
 
@@ -863,14 +882,9 @@ class EditorPage(tk.Frame):
         path = Path(p)
         self.input_path = path
         self.input_label.config(text=str(path))
+        self.preview_offset_idx = 0
+        self._refresh_preview()
         _editor_log(f"📥 Eingabe: {path}")
-        # Vorschau befüllen
-        try:
-            rows = self._preview_rows(path)
-            self._fill_preview(rows)
-        except Exception as e:
-            self._fill_preview([])  # leeren
-            _editor_log(f"❌ Vorschau fehlgeschlagen: {e}")
 
     def _pick_save_folder(self):
         d = filedialog.askdirectory(title="Zielordner wählen")
@@ -913,22 +927,63 @@ class EditorPage(tk.Frame):
         else:
             raise RuntimeError("Nur BIN/CSV als Rohformat unterstützt.")
 
-    def _preview_rows(self, path: Path, max_rows=12):
-        arr = self._load_raw6(path)
-        arr = arr[:max_rows]
-        # Rundung fürs UI
-        rows = []
-        for r in arr:
-            rows.append(tuple(f"{v: .3f}" for v in r.tolist()))
-        return rows
-
     def _fill_preview(self, rows):
         for i in self.preview.get_children():
             self.preview.delete(i)
         for row in rows:
-            # Falls Zeilen nicht 6 Spalten haben, truncaten/padden
-            row = row[:6] if len(row) >= 6 else tuple(list(row)+[""]*(6-len(row)))
+             # Safety: auf 7 Spalten (# + 6 Werte) bringen
+            row = row[:7] if len(row) >= 7 else tuple(list(row)+[""]*(7-len(row)))
             self.preview.insert("", "end", values=row)
+    
+    def _refresh_preview(self):
+        """Vorschau aus self.input_path neu befüllen – unter Berücksichtigung von offset & count."""
+        if not self.input_path:
+            self._fill_preview([])
+            return
+        try:
+            arr = self._load_raw6(self.input_path)
+            n = int(self.preview_count_var.get())
+            i0 = int(self.preview_offset_idx)
+            i1 = max(i0, min(i0 + n, arr.shape[0]))
+            sub = arr[i0:i1]
+            rows = []
+            for k, r in enumerate(sub, start=i0):
+                # Zeilennummer + 6 Werte hübsch formatiert
+                pretty = (f"{k:d}",) + tuple(f"{v: .3f}" for v in r.tolist()[:6])
+                rows.append(pretty)
+            self._fill_preview(rows)
+        except Exception as e:
+            self._fill_preview([])
+            _editor_log(f"❌ Vorschau fehlgeschlagen: {e}")
+
+    def _preview_clip(self):
+        """Zeigt genau den Bereich [Start..Ende] auf Basis von Rate in der Vorschau (ohne Eingaben zu verändern)."""
+        if not self.input_path:
+            return
+        try:
+            rate = float(self.rate_var.get())
+            start = float(self.start_var.get())
+            end   = float(self.end_var.get())
+            arr = self._load_raw6(self.input_path)
+            n = arr.shape[0]
+            if end <= 0:
+                end = (n-1) / max(rate, 1e-6)
+            i0 = int(max(0, np.floor(start * rate)))
+            i1 = int(min(n, np.ceil(end * rate)))
+            if i1 <= i0:
+                raise RuntimeError("Clip-Bereich leer.")
+            # Vorschau auf Clip setzen: offset = i0, count = min(dropdown, länge)
+            self.preview_offset_idx = i0
+            self._refresh_preview()
+            _editor_log(f"✂️ Clip-Vorschau: Samples {i0}..{i1-1} (Dauer ~ {(i1-i0)/max(rate,1e-6):.3f}s)")
+        except Exception as e:
+            _editor_log(f"❌ Clip fehlgeschlagen: {e}")
+
+    def _preview_reset(self):
+        """Vorschau wieder ab Index 0 anzeigen (Dropdown-Menge bleibt)."""
+        self.preview_offset_idx = 0
+        self._refresh_preview()
+        _editor_log("🔄 Vorschau zurückgesetzt (ab 0).")
 
 # --------------------------- VR-Modus Seite ---------------------------
 log_output_vr = None
