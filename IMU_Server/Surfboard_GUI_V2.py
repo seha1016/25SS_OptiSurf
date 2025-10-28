@@ -532,6 +532,7 @@ class MainMenuPage(tk.Frame):
             ("Konfiguration", lambda: go_to("config")),
             ("VR-Modus",    lambda: go_to("vr")),
             ("Handy-Modus", lambda: go_to("handy")),
+            ("Beenden",    close_application)
         ]
         for text, cmd in btns:
             tk.Button(self, text=text, width=35, height=2, command=cmd).pack(pady=10)
@@ -657,7 +658,7 @@ class VRModePage(tk.Frame):
 
         # --- control_frame_2 (Steuerung)
         tk.Label(control_frame_2, text="Steuerung des Surfboard-Simulators", font=("Arial", 16)).pack(pady=5)
-        tk.Label(control_frame_2, text="Grundposition: LINAKs auf 0 mm, Cubemars auf 0°.\nAuf Grundposition nur bei verbundenem Arduino und gestopptem Server!").pack(pady=2)
+        tk.Label(control_frame_2, text="Grundposition: LINAKs auf 0 mm, Cubemars auf 0°.\nAuf Grundposition nur bei verbundenem Arduino und gestopptem Spiel!").pack(pady=2)
         tk.Button(control_frame_2, text="Grundposition anfahren", command=drive_to_zero).pack(pady=2)
 
         tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
