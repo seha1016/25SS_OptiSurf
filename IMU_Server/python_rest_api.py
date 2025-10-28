@@ -1,0 +1,151 @@
+import threading, uuid, os, json, time
+from pathlib import Path
+from typing import Optional, Dict, Callable
+from fastapi import FastAPI
+from pydantic import BaseModel
+import uvicorn
+import numpy as np
+
+API_HOST = "127.0.0.1"
+API_PORT = 8765
+
+# --------- Hooks (werden von der GUI gesetzt) ---------
+_log_hook: Callable[[str], None] = lambda msg: None
+_get_folder_hook: Callable[[], Optional[str]] = lambda: None
+_set_unity_selection_hook: Callable[[str], None] = lambda basename: None
+
+def set_hooks(log_func: Callable[[str], None],
+              get_folder_func: Callable[[], Optional[str]],
+              set_unity_selection_func: Callable[[str], None]):
+    global _log_hook, _get_folder_hook, _set_unity_selection_hook
+    _log_hook = log_func or (lambda msg: None)
+    _get_folder_hook = get_folder_func or (lambda: None)
+    _set_unity_selection_hook = set_unity_selection_func or (lambda basename: None)
+
+def _log(msg: str):
+    _log_hook(msg)
+    print(msg)
+
+# --------- Job-Speicher ---------
+_jobs: Dict[str, dict] = {}         # job_id -> {state, progress, message, name, data}
+_name2job: Dict[str, str] = {}      # basename -> job_id
+
+def _norm_stem(name: str) -> str:
+    return Path(name).stem.casefold()
+
+def _imu_folder() -> Optional[Path]:
+    f = _get_folder_hook()
+    return Path(f) if f and os.path.isdir(f) else None
+
+def _find_matching_file(basename: str) -> Optional[Path]:
+    folder = _imu_folder()
+    if not folder:
+        return None
+    target = _norm_stem(basename)
+    for f in folder.iterdir():
+        if f.is_file():
+            if _norm_stem(f.stem) == target and f.suffix.lower() in (".csv",".bin",".json",".txt",".dat",".log"):
+                return f
+    return None
+
+def _load_numpy(path: Path):
+    ext = path.suffix.lower()
+    if ext == ".bin":
+        # TODO: an dein echtes Binärformat anpassen (dtype, shape, endianness)
+        return np.memmap(path, dtype=np.float32, mode="r")
+    elif ext == ".csv":
+        return np.loadtxt(path, delimiter=",", dtype=np.float32, ndmin=1)
+    elif ext == ".json":
+        with open(path, "r", encoding="utf-8") as f:
+            arr = json.load(f)
+        return np.array(arr, dtype=np.float32)
+    else:
+        return np.loadtxt(path, dtype=np.float32, ndmin=1)
+
+def _start_load_job(basename: str) -> str:
+    key = _norm_stem(basename)
+    existing = _name2job.get(key)
+    if existing and _jobs.get(existing, {}).get("state") in ("pending","loading","ready"):
+        return existing
+
+    job_id = uuid.uuid4().hex[:8]
+    _name2job[key] = job_id
+    _jobs[job_id] = {"state":"pending","progress":0.0,"message":"","name":basename,"data":None}
+
+    def worker():
+        try:
+            _jobs[job_id]["state"]="loading"; _jobs[job_id]["progress"]=0.01
+            f = _find_matching_file(basename)
+            if not f:
+                _jobs[job_id]["state"]="error"; _jobs[job_id]["message"]="Keine passende Datei gefunden"
+                _log(f"❌ LOAD[{job_id}] Kein Match für: {basename}")
+                return
+            _log(f"🔎 LOAD[{job_id}] Datei gefunden: {f.name}")
+            time.sleep(0.05)
+            data = _load_numpy(f)
+            _jobs[job_id]["data"]=data
+            _jobs[job_id]["progress"]=1.0
+            _jobs[job_id]["state"]="ready"; _jobs[job_id]["message"]=f"Geladen: {f.name}"
+            _log(f"✅ LOAD[{job_id}] IMU-Daten geladen ({f.name})")
+        except Exception as e:
+            _jobs[job_id]["state"]="error"; _jobs[job_id]["message"]=str(e)
+            _log(f"⚠️ LOAD[{job_id}] Fehler: {e}")
+
+    threading.Thread(target=worker, daemon=True).start()
+    return job_id
+
+# --------- FastAPI ---------
+app = FastAPI(title="Surfboard Control-Plane")
+
+class SelectionIn(BaseModel):
+    video: str
+
+class LoadIn(BaseModel):
+    name: str
+
+@app.get("/check")
+def check(name: str):
+    f = _find_matching_file(name)
+    exists = f is not None
+    if exists: _log(f"🧭 CHECK: Match gefunden → {f.name}")
+    else:      _log(f"🧭 CHECK: Kein Match für Basename '{name}'")
+    return {"exists": exists, "matched_file": f.name if f else None}
+
+@app.post("/load")
+def load(inp: LoadIn):
+    key = _norm_stem(inp.name)
+    existing = _name2job.get(key)
+    if existing and _jobs.get(existing, {}).get("state") in ("pending","loading","ready"):
+        # Kein neues Logging – Job existiert schon
+        return {"job_id": existing}
+
+    _log(f"⏳ LOAD-Start für '{inp.name}'")
+    job_id = _start_load_job(inp.name)
+    return {"job_id": job_id}
+
+@app.get("/status/{job_id}")
+def status(job_id: str):
+    job = _jobs.get(job_id)
+    if not job: return {"state":"error","message":"Unbekannte job_id"}
+    return {
+        "state": job["state"],
+        "progress": job["progress"],
+        "message": job["message"],
+        "name": job["name"]
+    }
+
+@app.post("/unity/selection")
+def unity_selection(sel: SelectionIn):
+    try:
+        base = Path(sel.video).stem
+    except:
+        base = sel.video
+    _set_unity_selection_hook(base)
+    _log(f"🎬 Unity-Auswahl: {sel.video}  → Basename: {base}")
+    return {"ok": True, "basename": base}
+
+def start_rest_api_in_thread():
+    def run():
+        uvicorn.run(app, host=API_HOST, port=API_PORT, log_level="warning")
+    t = threading.Thread(target=run, daemon=True)
+    t.start()

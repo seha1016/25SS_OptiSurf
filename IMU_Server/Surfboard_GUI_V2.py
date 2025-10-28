@@ -18,6 +18,7 @@ import subprocess
 import requests
 import traceback
 import os
+from python_rest_api import start_rest_api_in_thread, set_hooks
 
 # --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
@@ -518,6 +519,28 @@ def choose_imu_folder():
     except Exception as e:
         handle_error(e)
 
+def _gui_log(msg: str):
+    global log_output
+    if log_output:
+        # Thread-sicher: UI-Update in den Tkinter-Thread schieben
+        try:
+            log_output.after(0, lambda: (log_output.insert("end", msg + "\n"),
+                                         log_output.see("end")))
+        except Exception:
+            # Fallback, wenn log_output noch nicht initialisiert ist
+            print(msg)
+    else:
+        print(msg)
+
+def _get_imu_folder() -> str | None:
+    global IMU_DATA_FOLDER
+    return IMU_DATA_FOLDER
+
+def _set_unity_selection(basename: str):
+    global unity_selected_label_var
+    if unity_selected_label_var is not None:
+        unity_selected_label_var.set(basename)
+
 # --------------------------- Multipage-Gerüst ---------------------------
 
 class MainMenuPage(tk.Frame):
@@ -563,6 +586,7 @@ port_arduino_var = None
 fig = None
 ax = None
 ani = None
+unity_selected_label_var = None
 
 class VRModePage(tk.Frame):
     def __init__(self, master, go_home):
@@ -572,6 +596,7 @@ class VRModePage(tk.Frame):
         global log_output, imu_text, status_led_canvas, port_entry, angle_limit_entry
         global fig, ax, ani
         global IMU_DATA_FOLDER, file_listbox, imu_folder_label
+        global unity_selected_label_var        
 
         if "IMU_DATA_FOLDER" not in globals():
             IMU_DATA_FOLDER = os.getcwd() 
@@ -624,6 +649,12 @@ class VRModePage(tk.Frame):
         file_listbox.config(yscrollcommand=file_scroll.set)
 
         list_imu_files()
+
+        self.unity_sel_var = tk.StringVar(value="(Noch keine Auswahl von Unity)")
+        tk.Label(control_frame_1, text="Ausgewählt (Unity):", font=("Arial", 10, "bold")).pack(pady=(6,0))
+        self.unity_sel_label = tk.Label(control_frame_1, textvariable=self.unity_sel_var, font=("Arial", 10), wraplength=220, justify="left")
+        self.unity_sel_label.pack(pady=(0,6))
+        unity_selected_label_var = self.unity_sel_var
 
         tk.Label(control_frame_1, text="_" * separator_length).pack(pady=2)
         tk.Label(control_frame_1, text="Arduino-Verbindung", font=("Arial", 16)).pack(pady=5)
@@ -971,4 +1002,14 @@ class App(tk.Tk):
 # --------------------------- Start ---------------------------
 if __name__ == "__main__":
     root = App()
+    try:
+        set_hooks(
+            log_func=_gui_log,
+            get_folder_func=_get_imu_folder,
+            set_unity_selection_func=_set_unity_selection
+        )
+        start_rest_api_in_thread()
+        _gui_log("🌐 REST-API gestartet auf http://127.0.0.1:8765")
+    except Exception as e:
+        _gui_log(f"REST-API Startfehler: {e}")
     root.mainloop()
