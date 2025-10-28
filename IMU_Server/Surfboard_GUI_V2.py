@@ -992,7 +992,6 @@ class VRModePage(tk.Frame):
         port_arduino_var = tk.StringVar(value=str(PORT_ARDUINO))
 
         # --- control_frame_1 (IMU-Daten & Arduino)
-        separator_length = 80
         tk.Label(control_frame_1, text="IMU-Daten", font=("Arial", 16)).pack(pady=5)
         imu_folder_label = tk.Label(control_frame_1, text=IMU_DATA_FOLDER, font=("Arial", 10), wraplength=220, justify="left")
         imu_folder_label.pack(pady=2)
@@ -1014,7 +1013,7 @@ class VRModePage(tk.Frame):
         self.unity_sel_label.pack(pady=(0,6))
         unity_selected_label_var = self.unity_sel_var
 
-        tk.Label(control_frame_1, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_1, orient="horizontal").pack(fill="x", pady=5)
         tk.Label(control_frame_1, text="Arduino-Verbindung", font=("Arial", 16)).pack(pady=5)
         tk.Label(control_frame_1, text="Verbindungstyp mit dem Arduino (default: ethernet):").pack(pady=2)
         tk.OptionMenu(control_frame_1, connection_type_var, "ethernet", "serial").pack(pady=2)
@@ -1034,7 +1033,7 @@ class VRModePage(tk.Frame):
         ethernet_frame.pack(pady=2)
 
         tk.Button(control_frame_1, text="Verbindungseinstellungen aktualisieren", command=update_connection_settings).pack(pady=2)
-        tk.Label(control_frame_1, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_1, orient="horizontal").pack(fill="x", pady=5)
 
         tk.Button(control_frame_1, text="Mit Arduino verbinden", command=connect_to_arduino).pack(pady=2)
 
@@ -1050,20 +1049,20 @@ class VRModePage(tk.Frame):
         tk.Label(control_frame_2, text="Grundposition: LINAKs auf 0 mm, Cubemars auf 0°.\nAuf Grundposition nur bei verbundenem Arduino und gestopptem Spiel!").pack(pady=2)
         tk.Button(control_frame_2, text="Grundposition anfahren", command=drive_to_zero).pack(pady=2)
 
-        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
         tk.Label(control_frame_2, text="Winkellimit der Kippung (°):").pack(pady=2)
         angle_limit_entry = tk.Entry(control_frame_2)
         angle_limit_entry.insert(0, str(angle_limit_deg))
         angle_limit_entry.pack(pady=2)
         tk.Button(control_frame_2, text="Winkellimit aktualisieren", command=update_angle_limit).pack(pady=2)
 
-        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
         tk.Button(control_frame_2, text="Spiel starten", command=start_server).pack(pady=2)
         tk.Button(control_frame_2, text="Spiel stoppen", command=stop_server).pack(pady=2)
         tk.Button(control_frame_2, text="Log leeren", command=clear_log).pack(pady=2)
         tk.Button(control_frame_2, text="Beenden", bg="red", fg="white", command=close_application).pack(pady=2)
 
-        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
 
         # IMU Text
         imu_text_var = tk.StringVar()
@@ -1084,7 +1083,7 @@ class VRModePage(tk.Frame):
         # global verdrahten
         imu_text = imu_text_var
         
-        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
         tk.Label(control_frame_2, text="VR-Player Surfboard-Simulator v1.0 ©", font=("Arial", 12)).pack(pady=2)
         tk.Label(control_frame_2, text="Bitte beachten Sie die Sicherheitsvorkehrungen.", font=("Arial", 10)).pack(pady=2)
 
@@ -1165,10 +1164,9 @@ class HandyModePage(tk.Frame):
         port_arduino_var = tk.StringVar(value=str(PORT_ARDUINO))
 
         # --- control_frame_1 (Netzwerk)
-        separator_length = 80
         tk.Label(control_frame_1, text="Netzwerkverbindung", font=("Arial", 16)).pack(pady=5)
         tk.Label(control_frame_1, text=f"Server-IP: {get_local_ip()}", font=("Arial", 12)).pack(pady=1)
-        tk.Label(control_frame_1, text="_" * separator_length).pack(pady=1)
+        ttk.Separator(control_frame_1, orient="horizontal").pack(fill="x", pady=5)
 
         tk.Label(control_frame_1, text="Server-Port:").pack(pady=2)
         port_entry = tk.Entry(control_frame_1)
@@ -1176,7 +1174,7 @@ class HandyModePage(tk.Frame):
         port_entry.pack(pady=2)
         tk.Button(control_frame_1, text="Port aktualisieren", command=update_port).pack(pady=2)
 
-        tk.Label(control_frame_1, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_1, orient="horizontal").pack(fill="x", pady=5)
         tk.Label(control_frame_1, text="Verbindungstyp mit dem Arduino (default: ethernet):").pack(pady=2)
         tk.OptionMenu(control_frame_1, connection_type_var, "ethernet", "serial").pack(pady=2)
 
@@ -1195,7 +1193,7 @@ class HandyModePage(tk.Frame):
         ethernet_frame.pack(pady=2)
 
         tk.Button(control_frame_1, text="Verbindungseinstellungen aktualisieren", command=update_connection_settings).pack(pady=2)
-        tk.Label(control_frame_1, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_1, orient="horizontal").pack(fill="x", pady=5)
 
         tk.Button(control_frame_1, text="Mit Arduino verbinden", command=connect_to_arduino).pack(pady=2)
 
@@ -1211,20 +1209,20 @@ class HandyModePage(tk.Frame):
         tk.Label(control_frame_2, text="Grundposition: LINAKs auf 0 mm, Cubemars auf 0°.\nAuf Grundposition nur bei verbundenem Arduino und gestopptem Server!").pack(pady=2)
         tk.Button(control_frame_2, text="Grundposition anfahren", command=drive_to_zero).pack(pady=2)
 
-        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
         tk.Label(control_frame_2, text="Winkellimit der Kippung (°):").pack(pady=2)
         angle_limit_entry = tk.Entry(control_frame_2)
         angle_limit_entry.insert(0, str(angle_limit_deg))
         angle_limit_entry.pack(pady=2)
         tk.Button(control_frame_2, text="Winkellimit aktualisieren", command=update_angle_limit).pack(pady=2)
 
-        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
         tk.Button(control_frame_2, text="Server starten", command=start_server).pack(pady=2)
         tk.Button(control_frame_2, text="Server stoppen", command=stop_server).pack(pady=2)
         tk.Button(control_frame_2, text="Log leeren", command=clear_log).pack(pady=2)
         tk.Button(control_frame_2, text="Beenden", bg="red", fg="white", command=close_application).pack(pady=2)
 
-        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
 
         # IMU Text
         imu_text_var = tk.StringVar()
@@ -1245,7 +1243,7 @@ class HandyModePage(tk.Frame):
         # global verdrahten
         imu_text = imu_text_var
 
-        tk.Label(control_frame_2, text="_" * separator_length).pack(pady=2)
+        ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
         tk.Label(control_frame_2, text="IMU Server Surfboard-Simulator v1.0 ©", font=("Arial", 12)).pack(pady=2)
         tk.Label(control_frame_2, text="Bitte beachten Sie die Sicherheitsvorkehrungen.", font=("Arial", 10)).pack(pady=2)
 
