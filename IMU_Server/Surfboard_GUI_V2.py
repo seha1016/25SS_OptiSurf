@@ -774,6 +774,8 @@ class EditorPage(tk.Frame):
         # --- Vorschau-Steuerung ---
         self.preview_count_var = tk.IntVar(value=100)   # Dropdown: 10 / 100 / 1000
         self.preview_offset_idx = 0                    # Startindex in der Vorschau (Reset = 0)
+        self.preview_clip_range = None                   # None oder (i0, i1) in Roh-Samples
+        self.preview_downsample_enabled = False          # Toggle-Zustand (Aus = False)
         self.target_rate_var = tk.DoubleVar(value=60.0)  # Zielfrequenz/FPS für Vorschau & ggf. Export
 
         # === Header (wie bei VR/Handy): Titel links, Zurück-Button rechts ===
@@ -816,9 +818,17 @@ class EditorPage(tk.Frame):
         tk.Entry(form, textvariable=self.target_rate_var, width=10).grid(row=4, column=1, sticky="w", padx=(6,0), pady=(4,0))
         btns = tk.Frame(left)
         btns.pack(anchor="w", pady=(6,0))
-        tk.Button(btns, text="Vorschau zuschneiden", command=self._preview_clip).pack(side="left", padx=(0,6))
-        tk.Button(btns, text="Vorschau auf Zielfrequenz", command=self._preview_to_target_rate).pack(side="left")        
-        tk.Button(btns, text="Vorschau zurücksetzen", command=self._preview_reset).pack(side="left", padx=(6,0))
+        tk.Button(btns, text="Vorschau zuschneiden", command=self._preview_clip).pack(side="left", padx=(0,6))       
+        tk.Button(btns, text="Vorschau zurücksetzen", command=self._preview_reset).pack(side="left")
+        # Toggle-Button „Vorschau: auf Zielfrequenz“
+        self.btn_ds = tk.Button(btns, text="Vorschau auf Zielfrequenz (Aus)", command=self._toggle_preview_downsample)
+        self.btn_ds.pack(side="left", padx=(6,0))
+
+        # Default-Farben merken & initialen Stil setzen
+        self._btn_ds_default_bg = self.btn_ds.cget("bg")
+        self._btn_ds_default_fg = self.btn_ds.cget("fg")
+        self._apply_ds_button_style()
+
         ttk.Separator(left, orient="horizontal").pack(fill="x", pady=6)
 
         # Zielordner & Speichern
@@ -954,54 +964,79 @@ class EditorPage(tk.Frame):
             self.preview.insert("", "end", values=row)
     
     def _refresh_preview(self):
-        """Vorschau aus self.input_path neu befüllen – unter Berücksichtigung von offset & count."""
+        """Erzeugt die Vorschau nach aktuellem Zustand:
+        - Quelle: komplette Rohdaten
+        - optional Clip (i0..i1)
+        - optional Downsample auf target_rate
+        - zeigt ab preview_offset_idx die ersten N Zeilen (Dropdown) an.
+        """
         if not self.input_path:
             self._fill_preview([])
             return
         try:
+            rate = float(self.rate_var.get())
+            target = float(self.target_rate_var.get())
+            Nshow = int(self.preview_count_var.get())
+
+            # 1) Roh laden
             arr = self._load_raw6(self.input_path)
-            n = int(self.preview_count_var.get())
-            i0 = int(self.preview_offset_idx)
-            i1 = max(i0, min(i0 + n, arr.shape[0]))
-            sub = arr[i0:i1]
+
+            # 2) Clip anwenden (auf Roh-Samples)
+            if self.preview_clip_range is not None:
+                i0, i1 = self.preview_clip_range
+                i0 = int(np.clip(i0, 0, arr.shape[0]))
+                i1 = int(np.clip(i1, i0, arr.shape[0]))
+                arr = arr[i0:i1]
+
+            # 3) Downsample, wenn Toggle aktiv
+            if self.preview_downsample_enabled and target > 0 and target < rate:
+                arr = self._resample_linear_uniform(arr, rate, target)
+
+            # 4) Anzeigen (Offset + Anzahl)
+            i0 = int(np.clip(self.preview_offset_idx, 0, max(0, arr.shape[0]-1)))
+            sub = arr[i0:i0+Nshow]
             rows = []
             for k, r in enumerate(sub, start=i0):
-                # Zeilennummer + 6 Werte hübsch formatiert
-                pretty = (f"{k:d}",) + tuple(f"{v: .3f}" for v in r.tolist()[:6])
-                rows.append(pretty)
+                rows.append((f"{k:d}",) + tuple(f"{v: .3f}" for v in r.tolist()[:6]))
             self._fill_preview(rows)
         except Exception as e:
             self._fill_preview([])
             _editor_log(f"❌ Vorschau fehlgeschlagen: {e}")
 
     def _preview_clip(self):
-        """Zeigt genau den Bereich [Start..Ende] auf Basis von Rate in der Vorschau (ohne Eingaben zu verändern)."""
+        """Vorschau auf Bereich [Start..Ende] (Roh-Samples) begrenzen; Downsample-Toggle wirkt danach darauf."""
         if not self.input_path:
             return
         try:
             rate = float(self.rate_var.get())
             start = float(self.start_var.get())
             end   = float(self.end_var.get())
+
             arr = self._load_raw6(self.input_path)
             n = arr.shape[0]
             if end <= 0:
                 end = (n-1) / max(rate, 1e-6)
-            i0 = int(max(0, np.floor(start * rate)))
-            i1 = int(min(n, np.ceil(end * rate)))
+
+            i0 = int(np.floor(start * rate))
+            i1 = int(np.ceil(end * rate))
+            i0 = int(np.clip(i0, 0, n))
+            i1 = int(np.clip(i1, i0, n))
             if i1 <= i0:
                 raise RuntimeError("Clip-Bereich leer.")
-            # Vorschau auf Clip setzen: offset = i0, count = min(dropdown, länge)
-            self.preview_offset_idx = i0
+
+            self.preview_clip_range = (i0, i1)
+            self.preview_offset_idx = 0  # innerhalb des gecllippten/evtl. resampleten Bereichs von vorne zeigen
             self._refresh_preview()
-            _editor_log(f"✂️ Clip-Vorschau: Samples {i0}..{i1-1} (Dauer ~ {(i1-i0)/max(rate,1e-6):.3f}s)")
+            _editor_log(f"✂️ Clip-Vorschau: Samples {i0}..{i1-1} (~{(i1-i0)/max(rate,1e-6):.3f}s)")
         except Exception as e:
             _editor_log(f"❌ Clip fehlgeschlagen: {e}")
 
     def _preview_reset(self):
-        """Vorschau wieder ab Index 0 anzeigen (Dropdown-Menge bleibt)."""
+        """Clip zurücksetzen, Vorschau ab 0 (Rohdaten)."""
+        self.preview_clip_range = None
         self.preview_offset_idx = 0
         self._refresh_preview()
-        _editor_log("🔄 Vorschau zurückgesetzt (ab 0).")
+        _editor_log("🔄 Vorschau zurückgesetzt (Clip aus, ab 0).")
 
     def _resample_linear_uniform(self, arr6: np.ndarray, rate_hz: float, target_hz: float) -> np.ndarray:
         """
@@ -1057,6 +1092,27 @@ class EditorPage(tk.Frame):
             _editor_log(f"🔻 Vorschau resampled: {rate:.1f} Hz → {target:.1f} Hz (Anzeige: {len(sub)} Zeilen)")
         except Exception as e:
             _editor_log(f"❌ Vorschau-Resampling fehlgeschlagen: {e}")
+    
+    def _apply_ds_button_style(self):
+        """Färbt den Toggle-Button (An = dunkelgrau/weiß, Aus = Standard)."""
+        if self.preview_downsample_enabled:
+            try:
+                self.btn_ds.configure(bg="#555555", fg="white")
+            except Exception:
+                pass
+            self.btn_ds.configure(text="Vorschau auf Zielfrequenz (An)")
+        else:
+            try:
+                self.btn_ds.configure(bg=self._btn_ds_default_bg, fg=self._btn_ds_default_fg)
+            except Exception:
+                pass
+            self.btn_ds.configure(text="Vorschau auf Zielfrequenz (Aus)")
+
+    def _toggle_preview_downsample(self):
+        self.preview_downsample_enabled = not self.preview_downsample_enabled
+        self._apply_ds_button_style()
+        self.preview_offset_idx = 0     # neu berechnen → von vorne anzeigen
+        self._refresh_preview()
 
 
 # --------------------------- VR-Modus Seite ---------------------------
