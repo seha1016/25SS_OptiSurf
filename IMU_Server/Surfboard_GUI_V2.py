@@ -774,6 +774,7 @@ class EditorPage(tk.Frame):
         # --- Vorschau-Steuerung ---
         self.preview_count_var = tk.IntVar(value=100)   # Dropdown: 10 / 100 / 1000
         self.preview_offset_idx = 0                    # Startindex in der Vorschau (Reset = 0)
+        self.target_rate_var = tk.DoubleVar(value=60.0)  # Zielfrequenz/FPS für Vorschau & ggf. Export
 
         # === Header (wie bei VR/Handy): Titel links, Zurück-Button rechts ===
         header = tk.Frame(self)
@@ -811,11 +812,13 @@ class EditorPage(tk.Frame):
         tk.Entry(form, textvariable=self.end_var, width=10).grid(row=2, column=1, sticky="w", padx=(6,0), pady=(4,0))
         tk.Label(form, text="Name", width=18, anchor="w").grid(row=3, column=0, sticky="w", pady=(4,0))
         tk.Entry(form, textvariable=self.name_var, width=28).grid(row=3, column=1, sticky="w", padx=(6,0), pady=(4,0))
+        tk.Label(form, text="Zielfrequenz [Hz]", width=18, anchor="w").grid(row=4, column=0, sticky="w", pady=(4,0))
+        tk.Entry(form, textvariable=self.target_rate_var, width=10).grid(row=4, column=1, sticky="w", padx=(6,0), pady=(4,0))
         btns = tk.Frame(left)
         btns.pack(anchor="w", pady=(6,0))
-        tk.Button(btns, text="Zeige in Tabelle", command=self._preview_clip).pack(side="left", padx=(0,6))
-        tk.Button(btns, text="Resete Tabelle", command=self._preview_reset).pack(side="left")
-
+        tk.Button(btns, text="Vorschau zuschneiden", command=self._preview_clip).pack(side="left", padx=(0,6))
+        tk.Button(btns, text="Vorschau auf Zielfrequenz", command=self._preview_to_target_rate).pack(side="left")        
+        tk.Button(btns, text="Vorschau zurücksetzen", command=self._preview_reset).pack(side="left", padx=(6,0))
         ttk.Separator(left, orient="horizontal").pack(fill="x", pady=6)
 
         # Zielordner & Speichern
@@ -824,6 +827,20 @@ class EditorPage(tk.Frame):
         self.output_label = tk.Label(left, text="(kein Zielordner gewählt)", wraplength=420, justify="left")
         self.output_label.pack(anchor="w", pady=(0,8))
         tk.Button(left, text="Konvertieren & Speichern", command=self._run_convert).pack(anchor="w")
+        ttk.Separator(left, orient="horizontal").pack(fill="x", pady=6)
+
+        # Editor-Log (nur für Editor) – Zeilenindex beachten: jetzt row=3 und row=4
+        tk.Label(left, text="Editor-Log", font=("Arial", 10, "bold")).pack(anchor="w", pady=(0,4))
+        log_frame = tk.Frame(left)
+        log_frame.pack(fill="both", expand=True)
+        txt = tk.Text(log_frame, height=10)
+        txt.pack(side="left", fill="both", expand=True)
+        scr = ttk.Scrollbar(log_frame, orient="vertical", command=txt.yview)
+        scr.pack(side="right", fill="y")
+        txt.configure(yscrollcommand=scr.set)
+
+        global log_output_editor
+        log_output_editor = txt
 
         # ---------- Rechte Spalte ----------
         right = tk.Frame(body)
@@ -856,20 +873,7 @@ class EditorPage(tk.Frame):
 
         # Einheiten unter der Vorschau
         units_lbl = tk.Label(right, text="Einheiten:  Accel [m/s²]   Gyro [deg/s]", anchor="w", justify="left")
-        units_lbl.grid(row=2, column=0, sticky="w", pady=(0,6))
-
-        # Editor-Log (nur für Editor) – Zeilenindex beachten: jetzt row=3 und row=4
-        tk.Label(right, text="Editor-Log", font=("Arial", 10, "bold")).grid(row=3, column=0, sticky="w", pady=(4,0))
-        log_frame = tk.Frame(right)
-        log_frame.grid(row=4, column=0, sticky="nsew")
-        txt = tk.Text(log_frame, height=10)
-        txt.pack(side="left", fill="both", expand=True)
-        scr = ttk.Scrollbar(log_frame, orient="vertical", command=txt.yview)
-        scr.pack(side="right", fill="y")
-        txt.configure(yscrollcommand=scr.set)
-
-        global log_output_editor
-        log_output_editor = txt
+        units_lbl.grid(row=2, column=0, sticky="w", pady=(0,6))        
 
     # ----- Callbacks -----
     def _pick_input(self):
@@ -910,8 +914,22 @@ class EditorPage(tk.Frame):
             # --- Pipeline: Laden → Zuschneiden → PRY → Speichern ---
             raw6 = self._load_raw6(self.input_path)
             raw6_c, t = crop_by_time(raw6, rate, start, end)
+
+            target = float(self.target_rate_var.get())
+            rate_to_use = rate
+            if target > 0 and target < rate:
+                # Auf Zielfrequenz interpolieren – baue die Zeitachse neu
+                ds = self._resample_linear_uniform(raw6_c, rate, target)
+                raw6_c = ds
+                # neue Zeitachse
+                n = raw6_c.shape[0]
+                t = np.arange(n, dtype=np.float32) / float(target)
+                rate_to_use = target
+                _editor_log(f"🔻 Export-Resampling: {rate:.1f} Hz → {target:.1f} Hz")
+
+            # Danach PRY aus dem resampleten Signal neu berechnen
             pry = compute_pry(raw6_c, t, alpha=0.98, init_yaw_deg=0.0)
-            out = build_imu_npz(raw6_c, t, pry, name, rate, start, end, self.save_folder / name)
+            out = build_imu_npz(raw6_c, t, pry, name, rate_to_use, start, end, self.save_folder / name)
 
             _editor_log(f"✅ Gespeichert: {out}")
         except Exception as e:
@@ -984,6 +1002,62 @@ class EditorPage(tk.Frame):
         self.preview_offset_idx = 0
         self._refresh_preview()
         _editor_log("🔄 Vorschau zurückgesetzt (ab 0).")
+
+    def _resample_linear_uniform(self, arr6: np.ndarray, rate_hz: float, target_hz: float) -> np.ndarray:
+        """
+        Resample auf gleichmäßigem Raster mit target_hz via linearer Interpolation.
+        arr6: (..., 6) = [ax, ay, az, gx, gy, gz]
+        Gibt ein (M, 6)-Array zurück.
+        """
+        rate_hz = float(rate_hz)
+        target_hz = float(target_hz)
+        if target_hz <= 0 or target_hz >= rate_hz:
+            # Kein Downsampling nötig (oder upsampling ungewünscht) -> original zurück
+            return arr6.copy()
+
+        n = arr6.shape[0]
+        if n == 0:
+            return arr6
+
+        t_old = np.arange(n, dtype=np.float32) / rate_hz
+        t_end = t_old[-1]
+        if t_end <= 0:
+            return arr6.copy()
+
+        # Ziel-Zeitachse
+        dt_new = 1.0 / target_hz
+        m = int(np.floor(t_end / dt_new)) + 1
+        t_new = (np.arange(m, dtype=np.float32) * dt_new).clip(0.0, t_end)
+
+        out = np.empty((t_new.size, arr6.shape[1]), dtype=np.float32)
+        # Spaltenweise lineare Interpolation
+        for j in range(arr6.shape[1]):
+            out[:, j] = np.interp(t_new, t_old, arr6[:, j]).astype(np.float32)
+        return out
+
+    def _preview_to_target_rate(self):
+        """Vorschau auf Zielfrequenz bringen (Interpolation) – Eingabefelder bleiben unberührt."""
+        if not self.input_path:
+            return
+        try:
+            rate = float(self.rate_var.get())
+            target = float(self.target_rate_var.get())
+            if target <= 0:
+                raise RuntimeError("Zielfrequenz muss > 0 sein.")
+            raw6 = self._load_raw6(self.input_path)
+            ds = self._resample_linear_uniform(raw6, rate, target)
+            # Vorschaufenster füllt die ersten N Zeilen (Offset zurück auf 0)
+            self.preview_offset_idx = 0
+            n = int(self.preview_count_var.get())
+            sub = ds[:n]
+            rows = []
+            for k, r in enumerate(sub):
+                rows.append((f"{k:d}",) + tuple(f"{v: .3f}" for v in r.tolist()[:6]))
+            self._fill_preview(rows)
+            _editor_log(f"🔻 Vorschau resampled: {rate:.1f} Hz → {target:.1f} Hz (Anzeige: {len(sub)} Zeilen)")
+        except Exception as e:
+            _editor_log(f"❌ Vorschau-Resampling fehlgeschlagen: {e}")
+
 
 # --------------------------- VR-Modus Seite ---------------------------
 log_output_vr = None
