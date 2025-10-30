@@ -441,6 +441,37 @@ def update_plot(i):
     ax.set_ylabel("Angle (°)")
     ax.legend()
 
+def update_gui_vr(roll, pitch, yaw, lin1, lin2, lin3, p_des, v_des):
+    """VR-Label aktualisieren (nur VR, Handy-UI bleibt unberührt)."""
+    if imu_text_vr:
+        imu_text_vr.set(
+            f"Aktuelle IMU-Werte:\n"
+            f"Roll: {np.rad2deg(roll):.2f}°\n"
+            f"Pitch: {np.rad2deg(pitch):.2f}°\n"
+            f"Yaw: {np.rad2deg(yaw):.2f}°\n"
+            f"\n"
+            f"Stellwerte:\n"
+            f"1. LINAK: {lin1:.2f} mm\n"
+            f"2. LINAK: {lin2:.2f} mm\n"
+            f"3. LINAK: {lin3:.2f} mm\n"
+            f"Cubemars Winkel: {p_des:.2f}°\n"
+            f"Cubemars Geschwindigkeit: {v_des:.3f}°/s\n"
+        )
+
+def update_plot_vr(i=None):
+    """VR-Plot updaten (eigene Datenpuffer)."""
+    if ax_vr is None:
+        return
+    ax_vr.clear()
+    ax_vr.plot(roll_data_vr,  label="Roll")
+    ax_vr.plot(pitch_data_vr, label="Pitch")
+    ax_vr.plot(yaw_data_vr,   label="Yaw")
+    ax_vr.set_ylim([-360, 360])
+    ax_vr.set_title("IMU Orientation (VR)")
+    ax_vr.set_xlabel("Time")
+    ax_vr.set_ylabel("Angle (°)")
+    ax_vr.legend()
+
 def update_port():
     global PORT
     try:
@@ -759,8 +790,32 @@ def _vr_cache_player_tick():
             log_output.see("end")
             _vr_warn_arduino_once = True
 
-        # Stellwerte/GUI/Arduino aus bereits vorhandenen Funktionen
-        calculate_actuator_positions(roll, pitch, yaw)
+        # 1) Motor-/Arduino-Berechnung wiederverwenden, aber GUI-Ausgabe unterdrücken
+        orig_imu_text = globals().get("imu_text")
+        try:
+            globals()["imu_text"] = None  # verhindert, dass update_gui() die Handy-UI beschreibt
+            lin1, lin2, lin3, p_des_int, v_des_int = calculate_actuator_positions(roll, pitch, yaw)
+        finally:
+            globals()["imu_text"] = orig_imu_text
+
+        # 2) VR-UI aktualisieren (eigene Label & Plotdaten)
+        if lin1 is not None:
+            # p_des_int, v_des_int sind int; wenn du Gradwerte fürs Label willst,
+            # kannst du p_des/v_des aus calculate_actuator_positions zurückgeben.
+            p_des = np.rad2deg(P_ALT[0]) if "P_ALT" in globals() and P_ALT is not None else 0.0
+            v_des = v_des_int if isinstance(v_des_int, (int,float)) else 0.0
+            update_gui_vr(roll, pitch, yaw, lin1, lin2, lin3, p_des, v_des)
+
+        # VR-Plot-Puffer füllen (deg)
+        roll_data_vr.append(np.rad2deg(roll))
+        pitch_data_vr.append(np.rad2deg(pitch))
+        yaw_data_vr.append(np.rad2deg(yaw))
+        # optional: Länge begrenzen
+        maxlen = 500
+        if len(roll_data_vr) > maxlen:
+            del roll_data_vr[:-maxlen]
+            del pitch_data_vr[:-maxlen]
+            del yaw_data_vr[:-maxlen]
 
         # Ende erreicht? – Bei Loop-Video kann Unity erneut /unity/state setzen → wir laufen bis t_last und halten dann an.
         # (Kein Autoloop hier; Loopen steuert Unity via Videoplayer)
@@ -1302,7 +1357,7 @@ class EditorPage(tk.Frame):
 
 # --------------------------- VR-Modus Seite ---------------------------
 log_output_vr = None
-imu_text = None
+imu_text_vr = None
 status_led_canvas = None
 port_entry = None
 angle_limit_entry = None
@@ -1311,9 +1366,10 @@ serial_port_var = None
 baud_rate_var = None
 ip_arduino_var = None
 port_arduino_var = None
-fig = None
-ax = None
-ani = None
+fig_vr = None
+ax_vr = None
+ani_vr = None
+roll_data_vr, pitch_data_vr, yaw_data_vr = [], [], []
 unity_selected_label_var = None
 
 class VRModePage(tk.Frame):
@@ -1321,10 +1377,10 @@ class VRModePage(tk.Frame):
         super().__init__(master)
         self.configure(padx=5, pady=5)
         global connection_type_var, serial_port_var, baud_rate_var, ip_arduino_var, port_arduino_var
-        global log_output, imu_text, status_led_canvas, port_entry, angle_limit_entry
-        global fig, ax, ani
+        global log_output, imu_text_vr, status_led_canvas, port_entry, angle_limit_entry
+        global fig_vr, ax_vr, ani_vr
         global IMU_DATA_FOLDER, file_listbox, imu_folder_label
-        global unity_selected_label_var        
+        global unity_selected_label_var
 
         if "IMU_DATA_FOLDER" not in globals():
             IMU_DATA_FOLDER = os.getcwd() 
@@ -1450,7 +1506,7 @@ class VRModePage(tk.Frame):
         tk.Label(control_frame_2, textvariable=imu_text_var, font=("Arial", 12)).pack(pady=2)
 
         # global verdrahten
-        imu_text = imu_text_var
+        imu_text_vr = imu_text_var
         
         ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
         tk.Label(control_frame_2, text="VR-Player Surfboard-Simulator v1.0 ©", font=("Arial", 12)).pack(pady=2)
@@ -1472,10 +1528,11 @@ class VRModePage(tk.Frame):
 
         # global für update_plot
         fig = fig_local
-        ax  = ax_local
+        ax  = ax_local        
+        fig_vr, ax_vr = fig, ax
 
         # Animation starten
-        ani = FuncAnimation(fig_local, update_plot, interval=500)
+        ani_vr = FuncAnimation(fig_local, update_plot_vr, interval=500)
 
     def _vr_reset(self):
         try:
@@ -1520,6 +1577,7 @@ port_arduino_var = None
 fig = None
 ax = None
 ani = None
+roll_data, pitch_data, yaw_data = [], [], []
 
 class HandyModePage(tk.Frame):
     def __init__(self, master, go_home):
