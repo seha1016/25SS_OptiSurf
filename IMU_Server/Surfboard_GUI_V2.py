@@ -20,7 +20,7 @@ import traceback
 import os
 from pathlib import Path
 from typing import Tuple
-from python_rest_api import start_rest_api_in_thread, set_hooks, is_unity_playing, get_latest_ready_data
+from python_rest_api import start_rest_api_in_thread, set_hooks, is_unity_playing, get_latest_ready_data_for_current_selection
 
 # --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
@@ -745,7 +745,7 @@ def _vr_cache_player_tick():
             _vr_warn_arduino_once = False
             return  # nichts zu tun
 
-        data = get_latest_ready_data()
+        data = get_latest_ready_data_for_current_selection()
         if data is None or data.ndim != 2 or data.shape[1] != 11:
             # Kein/ungültiger Cache → nichts senden
             return

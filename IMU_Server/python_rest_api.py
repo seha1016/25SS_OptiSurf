@@ -34,6 +34,9 @@ def _log(msg: str):
 _jobs: Dict[str, dict] = {}         # job_id -> {state, progress, message, name, data}
 _name2job: Dict[str, str] = {}      # basename -> job_id
 
+# aktuell ausgewähltes Video (normalisiert, ohne Suffixe)
+_current_selection_norm = None
+
 def _norm_stem(name: str) -> str:
     return Path(name).stem.casefold()
 
@@ -173,6 +176,32 @@ def get_latest_ready_name() -> Optional[str]:
             return j.get("name")
     return None
 
+def get_latest_ready_data_for_current_selection():
+    """Gibt das zuletzt READY geladene Datenarray zurück, aber nur wenn es zur aktuellen Auswahl passt."""
+    global _current_selection_norm
+    if not _current_selection_norm:
+        return None
+    # Jüngsten READY-Job mit passendem Namen finden
+    for jid in reversed(list(_jobs.keys())):
+        j = _jobs[jid]
+        if j.get("state") == "ready" and j.get("data") is not None:
+            name_norm = _norm_stem(j.get("name", ""))
+            if name_norm == _current_selection_norm:
+                return j["data"]
+    return None
+
+def get_latest_ready_name_for_current_selection():
+    global _current_selection_norm
+    if not _current_selection_norm:
+        return None
+    for jid in reversed(list(_jobs.keys())):
+        j = _jobs[jid]
+        if j.get("state") == "ready" and j.get("data") is not None:
+            name_norm = _norm_stem(j.get("name", ""))
+            if name_norm == _current_selection_norm:
+                return j.get("name")
+    return None
+
 # --------- FastAPI ---------
 app = FastAPI(title="Surfboard Control-Plane")
 
@@ -224,12 +253,14 @@ def status(job_id: str):
 
 @app.post("/unity/selection")
 def unity_selection(sel: SelectionIn):
+    global _current_selection_norm
     try:
         base = Path(sel.video).stem
     except:
         base = sel.video
     _set_unity_selection_hook(base)
     _log(f"🎬 Unity-Auswahl: {sel.video}  → Basename: {base}")
+    _current_selection_norm = _norm_stem(base)
     return {"ok": True, "basename": base}
 
 @app.post("/unity/state")
@@ -238,6 +269,13 @@ def unity_state(inp: PlayStateIn):
     unity_playing = bool(inp.playing)
     _log(f"🎛️ Unity-Status: {'PLAYING' if unity_playing else 'PAUSED/STOPPED'}")
     return {"ok": True, "playing": unity_playing}
+
+@app.post("/cache/clear")
+def cache_clear():
+    _jobs.clear()
+    _name2job.clear()
+    _log("♻️ Cache geleert (per /cache/clear).")
+    return {"ok": True}
 
 def start_rest_api_in_thread():
     def run():
