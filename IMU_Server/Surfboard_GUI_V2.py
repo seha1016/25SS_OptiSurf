@@ -7,6 +7,7 @@ from tkinter import scrolledtext
 import tkinter.messagebox as messagebox
 from tkinter import ttk
 from tkinter import filedialog
+import matplotlib
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -21,6 +22,8 @@ import os
 from pathlib import Path
 from typing import Tuple
 from python_rest_api import start_rest_api_in_thread, set_hooks, is_unity_playing, get_latest_ready_data_for_current_selection
+
+matplotlib.use("TkAgg")
 
 # --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
