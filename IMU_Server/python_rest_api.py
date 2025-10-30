@@ -6,6 +6,7 @@ from pydantic import BaseModel
 import uvicorn
 import numpy as np
 import ast
+import sys, asyncio
 
 API_HOST = "127.0.0.1"
 API_PORT = 8765
@@ -257,7 +258,21 @@ def cache_clear():
     return {"ok": True}
 
 def start_rest_api_in_thread():
+    # Windows-spezifisch: Selector-Event-Loop verwenden
+    if sys.platform.startswith("win"):
+        try:
+            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+        except Exception:
+            pass
     def run():
-        uvicorn.run(app, host=API_HOST, port=API_PORT, log_level="warning")
+        uvicorn.run(
+            app,
+            host=API_HOST,
+            port=API_PORT,
+            log_level="warning",
+            loop="asyncio",      # stabile Eventloop-Policy
+            http="h11",          # einfacher HTTP-Parser (kein uvloop)
+            lifespan="off"       # FastAPI Startup/Shutdown-Hooks deaktiviert
+        )
     t = threading.Thread(target=run, daemon=True)
     t.start()
