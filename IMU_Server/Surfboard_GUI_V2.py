@@ -1342,8 +1342,7 @@ class VRModePage(tk.Frame):
         tk.Button(control_frame_2, text="Winkellimit aktualisieren", command=update_angle_limit).pack(pady=2)
 
         ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
-        tk.Button(control_frame_2, text="Spiel starten", command=start_server).pack(pady=2)
-        tk.Button(control_frame_2, text="Spiel stoppen", command=stop_server).pack(pady=2)
+        tk.Button(control_frame_2, text="Reset", command=self._vr_reset).pack(pady=2)
         tk.Button(control_frame_2, text="Log leeren", command=clear_log).pack(pady=2)
         tk.Button(control_frame_2, text="Beenden", bg="red", fg="white", command=close_application).pack(pady=2)
 
@@ -1392,6 +1391,35 @@ class VRModePage(tk.Frame):
 
         # Animation starten
         ani = FuncAnimation(fig_local, update_plot, interval=500)
+
+    def _vr_reset(self):
+        try:
+            # 1) Unity-Playback prüfen
+            from python_rest_api import is_unity_playing, clear_all_jobs
+            if is_unity_playing():
+                log_output.insert("end", "⛔ Reset nicht möglich: Unity spielt gerade ab.\n")
+                log_output.see("end")
+                return
+
+            # 2) Cache leeren
+            clear_all_jobs()
+
+            # 3) Auswahltext zurücksetzen
+            global unity_selected_label_var
+            if unity_selected_label_var is not None:
+                # thread-sicher in den Tk-Thread
+                try:
+                    self.after(0, lambda: unity_selected_label_var.set("(Noch keine Auswahl von Unity)"))
+                except Exception:
+                    unity_selected_label_var.set("(Noch keine Auswahl von Unity)")
+
+            # 4) Loggen
+            log_output.insert("end", "✅ Reset durchgeführt: Cache geleert, Anzeige zurückgesetzt.\n")
+            log_output.see("end")
+
+        except Exception as e:
+            log_output.insert("end", f"❌ Reset-Fehler: {e}\n")
+            log_output.see("end")
 
 # --------------------------- Handy-Modus Seite ---------------------------
 log_output_handy = None

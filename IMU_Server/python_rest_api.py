@@ -10,6 +10,9 @@ import ast
 API_HOST = "127.0.0.1"
 API_PORT = 8765
 
+# --- Unity-Playback-State (für VR-Reset-Sperre) ---
+unity_playing = False
+
 # --------- Hooks (werden von der GUI gesetzt) ---------
 _log_hook: Callable[[str], None] = lambda msg: None
 _get_folder_hook: Callable[[], Optional[str]] = lambda: None
@@ -108,7 +111,6 @@ def _load_numpy(path: Path):
 
     return data
 
-
 def _start_load_job(basename: str) -> str:
     key = _norm_stem(basename)
     existing = _name2job.get(key)
@@ -141,6 +143,15 @@ def _start_load_job(basename: str) -> str:
     threading.Thread(target=worker, daemon=True).start()
     return job_id
 
+def is_unity_playing() -> bool:
+    return unity_playing
+
+def clear_all_jobs():
+    """Alle Ladejobs & Zuordnungen verwerfen (Cache leeren)."""
+    _jobs.clear()
+    _name2job.clear()
+    _log("♻️ Cache geleert (Jobs & Zuordnungen).")
+
 # --------- FastAPI ---------
 app = FastAPI(title="Surfboard Control-Plane")
 
@@ -149,6 +160,9 @@ class SelectionIn(BaseModel):
 
 class LoadIn(BaseModel):
     name: str
+
+class PlayStateIn(BaseModel):
+    playing: bool
 
 @app.get("/check")
 def check(name: str):
@@ -196,6 +210,13 @@ def unity_selection(sel: SelectionIn):
     _set_unity_selection_hook(base)
     _log(f"🎬 Unity-Auswahl: {sel.video}  → Basename: {base}")
     return {"ok": True, "basename": base}
+
+@app.post("/unity/state")
+def unity_state(inp: PlayStateIn):
+    global unity_playing
+    unity_playing = bool(inp.playing)
+    _log(f"🎛️ Unity-Status: {'PLAYING' if unity_playing else 'PAUSED/STOPPED'}")
+    return {"ok": True, "playing": unity_playing}
 
 def start_rest_api_in_thread():
     def run():
