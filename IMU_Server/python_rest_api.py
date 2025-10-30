@@ -152,6 +152,27 @@ def clear_all_jobs():
     _name2job.clear()
     _log("♻️ Cache geleert (Jobs & Zuordnungen).")
 
+def get_latest_ready_data():
+    """Gibt das zuletzt 'ready' geladene NPZ-Datenarray zurück (oder None)."""
+    # Wir nehmen das jüngste READY-Jobobjekt
+    ready = [jid for jid, j in _jobs.items() if j.get("state") == "ready" and j.get("data") is not None]
+    if not ready:
+        return None
+    # zuletzt angelegten Job bevorzugen (IDs sind kurz, daher Datum nicht drin → wir nehmen einfach die letzte Iterationsreihenfolge)
+    for jid in reversed(list(_jobs.keys())):
+        j = _jobs[jid]
+        if j.get("state") == "ready" and j.get("data") is not None:
+            return j["data"]
+    return None
+
+def get_latest_ready_name() -> Optional[str]:
+    """Name/Basename des zuletzt 'ready' geladenen Jobs (oder None)."""
+    for jid in reversed(list(_jobs.keys())):
+        j = _jobs[jid]
+        if j.get("state") == "ready" and j.get("data") is not None:
+            return j.get("name")
+    return None
+
 # --------- FastAPI ---------
 app = FastAPI(title="Surfboard Control-Plane")
 

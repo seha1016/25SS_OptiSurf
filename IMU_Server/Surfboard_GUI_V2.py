@@ -20,7 +20,7 @@ import traceback
 import os
 from pathlib import Path
 from typing import Tuple
-from python_rest_api import start_rest_api_in_thread, set_hooks
+from python_rest_api import start_rest_api_in_thread, set_hooks, is_unity_playing, get_latest_ready_data
 
 # --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
@@ -690,6 +690,91 @@ def run_editor_pipeline(input_path: Path, rate_hz: float, start_s: float, end_s:
     out_path = save_folder / clip_name
     final_path = build_imu_npz(raw6_c, t, pry, clip_name, rate_hz, start_s, end_s, out_path)
     return final_path
+
+# ===== VR-Cache-Player (global – unabhängig vom Handy-Server) =====
+_vr_tick_ms = 16  # ~60 Hz GUI-Tick; Abtastung der Daten richtet sich nach 't'
+_vr_play_started_at = None  # monotonic() bei Start des Videos
+_vr_warn_arduino_once = False
+_vr_cache_info = {"N": 0, "t_last": 0.0}  # Meta fürs schnelle Bounds-Checking
+
+def _vr_cache_player_tick():
+    """
+    Wird alle _vr_tick_ms ms aufgerufen. Wenn Unity spielt und ein geladener Cache existiert,
+    wird anhand der verstrichenen Zeit die passende Sample-Zeile gezogen und an
+    calculate_actuator_positions(...) weitergegeben (inkl. GUI-Update).
+    """
+    global _vr_play_started_at, _vr_warn_arduino_once
+    global TIMESTAMP
+
+    try:        
+        playing = is_unity_playing()
+        if not playing:
+            # Zurücksetzen, damit später wieder sauber neu gestattet wird
+            _vr_play_started_at = None
+            _vr_warn_arduino_once = False
+            return  # nichts zu tun
+
+        data = get_latest_ready_data()
+        if data is None or data.ndim != 2 or data.shape[1] != 11:
+            # Kein/ungültiger Cache → nichts senden
+            return
+
+        # t-Spalte (s), RPY-Spalten (deg)
+        t_arr = data[:, 1].astype(np.float32, copy=False)
+        pry   = data[:, 8:11].astype(np.float32, copy=False)  # [roll, pitch, yaw] in deg
+        N = t_arr.shape[0]
+        if N == 0:
+            return
+
+        # Playback-Startzeit initialisieren
+        if _vr_play_started_at is None:
+            _vr_play_started_at = time.monotonic()
+            _vr_cache_info["N"] = int(N)
+            _vr_cache_info["t_last"] = float(t_arr[-1]) if N > 0 else 0.0
+
+        # Vergangene Zeit seit Start
+        dt_play = time.monotonic() - _vr_play_started_at
+        # Ziel-Zeit = dt_play (sekunden), clamp bis Cache-Ende
+        t_now = min(dt_play, _vr_cache_info["t_last"])
+
+        # Index via Suche (t_arr ist monoton steigend ab 0)
+        idx = int(np.searchsorted(t_arr, t_now, side="right") - 1)
+        idx = int(np.clip(idx, 0, N - 1))
+
+        # RPY (deg) → (rad)
+        r_deg, p_deg, y_deg = pry[idx]
+        roll  = np.deg2rad(r_deg)
+        pitch = np.deg2rad(p_deg)
+        yaw   = np.deg2rad(y_deg)
+
+        # virtueller Zeitstempel für Dynamik/Vel. (ms seit Start – oder real ms jetzt)
+        # 'virtuell': Start auf "jetzt", + t_now*1000
+        TIMESTAMP = int(time.time() * 1000)  # epoch-ms
+        # Alternativ: konsistente virtuelle Achse:
+        # TIMESTAMP = _vr_start_epoch_ms + int(t_now * 1000)
+
+        # Arduino-Status einmalig warnen (nur beim ersten aktiven Tick)
+        if not _vr_warn_arduino_once and not ARDUINO_CONNECTION:
+            log_output.insert("end", "⚠️ Unity spielt, aber keine Arduino-Verbindung – Ansteuerung wird übersprungen.\n")
+            log_output.see("end")
+            _vr_warn_arduino_once = True
+
+        # Stellwerte/GUI/Arduino aus bereits vorhandenen Funktionen
+        calculate_actuator_positions(roll, pitch, yaw)
+
+        # Ende erreicht? – Bei Loop-Video kann Unity erneut /unity/state setzen → wir laufen bis t_last und halten dann an.
+        # (Kein Autoloop hier; Loopen steuert Unity via Videoplayer)
+    except Exception as e:
+        handle_error(e)
+
+def start_vr_cache_player():
+    """Startet einen wiederkehrenden Tk-After-Timer (einmal aufrufen nach App-Start)."""
+    def _tick():
+        _vr_cache_player_tick()
+        root.after(_vr_tick_ms, _tick)
+    root.after(_vr_tick_ms, _tick)
+
+# --------------------------- GUI-Logging & IMU-Ordner ---------------------------
 
 def _gui_log(msg: str):
     # schreibt automatisch in beide Logs; thread-safe macht der Proxy selbst
@@ -1680,6 +1765,7 @@ if __name__ == "__main__":
         )
         start_rest_api_in_thread()
         _gui_log("🌐 REST-API gestartet auf http://127.0.0.1:8765")
+        start_vr_cache_player()
     except Exception as e:
         _gui_log(f"REST-API Startfehler: {e}")
     root.mainloop()
