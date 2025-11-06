@@ -118,6 +118,7 @@ class _GuiMultiLogProxy:
     def __init__(self):
         self.vr = None
         self.handy = None
+        self._active = None  # "vr" | "handy"
 
     # Bind-Methoden, in den Page-ctrs aufrufen
     def bind_vr(self, widget):
@@ -126,27 +127,55 @@ class _GuiMultiLogProxy:
     def bind_handy(self, widget):
         self.handy = widget
 
-    # Kompatibel zu tk.Text.insert(index, text)
-    def insert(self, index, text):
+    # --- Aktiven Kanal setzen (wird beim Seitenwechsel gesetzt)
+    def set_active(self, mode: str):
+        self._active = mode if mode in ("vr", "handy") else None
+
+    # --- Gezielte Inserts (um Modus strikt zu trennen)
+    def insert_vr(self, index, text):
         self._safe_write(self.vr, index, text)
+
+    def insert_handy(self, index, text):
         self._safe_write(self.handy, index, text)
 
-    # Kompatibel zu tk.Text.see(index)
-    def see(self, index):
-        self._safe_see(self.vr, index)
-        self._safe_see(self.handy, index)
+    # --- Kontextabhängiger Insert (nutzt aktuellen aktiven Modus)
+    def insert(self, index, text):
+        if self._active == "vr":
+            self._safe_write(self.vr, index, text)
+        elif self._active == "handy":
+            self._safe_write(self.handy, index, text)
+        # Falls kein aktiver Modus gesetzt: nirgendwohin schreiben (stille Trennung)
 
-    # interne Helfer (thread-safe via .after)
+    # --- Scroll-into-view im aktiven Modus
+    def see(self, index):
+        if self._active == "vr":
+            self._safe_see(self.vr, index)
+        elif self._active == "handy":
+            self._safe_see(self.handy, index)
+
+    # --- Log löschen (nur aktives)
+    def clear_active(self):
+        if self._active == "vr":
+            self._safe_clear(self.vr)
+        elif self._active == "handy":
+            self._safe_clear(self.handy)
+
+    # Optional gezielt:
+    def clear_vr(self):
+        self._safe_clear(self.vr)
+
+    def clear_handy(self):
+        self._safe_clear(self.handy)
+
+    # --- interne Helfer (thread-safe via .after)
     def _safe_write(self, widget, index, text):
         if widget is None:
             return
         try:
             widget.after(0, lambda: (widget.insert(index, text), widget.see("end")))
         except Exception:
-            # falls .after noch nicht geht (ganz früher Start): best effort
             try:
-                widget.insert(index, text)
-                widget.see("end")
+                widget.insert(index, text); widget.see("end")
             except Exception:
                 pass
 
@@ -160,6 +189,18 @@ class _GuiMultiLogProxy:
                 widget.see(index)
             except Exception:
                 pass
+
+    def _safe_clear(self, widget):
+        if widget is None:
+            return
+        try:
+            widget.after(0, lambda: widget.delete("1.0", "end"))
+        except Exception:
+            try:
+                widget.delete("1.0", "end")
+            except Exception:
+                pass
+
 
 # Globale Instanz – bleibt für alte Helferfunktionen der bekannte Name
 log_output = _GuiMultiLogProxy()
@@ -390,7 +431,7 @@ def start_server():
                     return
                 else:
                     if log_output:
-                        log_output.insert(tk.END, "⚠️ Ping-Test zum Arduino fehlgeschlagen. Fortfahren ohne Arduino-Verbindung.\n")
+                        log_output.insert_handy(tk.END, "⚠️ Ping-Test zum Arduino fehlgeschlagen. Fortfahren ohne Arduino-Verbindung.\n")
                         log_output.see(tk.END)
             else:
                 USE_ARDUINO = True
@@ -404,7 +445,7 @@ def start_server():
         server_socket.listen()
 
         if log_output:
-            log_output.insert(tk.END, f"✅ Server gestartet auf {get_local_ip()}:{PORT}\n")
+            log_output.insert_handy(tk.END, f"✅ Server gestartet auf {get_local_ip()}:{PORT}\n")
             log_output.see(tk.END)
 
         def listen_for_clients():
@@ -412,7 +453,7 @@ def start_server():
                 try:
                     client_socket, client_address = server_socket.accept()
                     if log_output:
-                        log_output.insert(tk.END, f"✅ Verbunden mit {client_address}\n")
+                        log_output.insert_handy(tk.END, f"✅ Verbunden mit {client_address}\n")
                         log_output.see(tk.END)
                     thread = threading.Thread(target=handle_client, args=(client_socket,))
                     thread.start()
@@ -431,7 +472,7 @@ def start_server():
 
                         if USE_ARDUINO and ARDUINO_ERROR:
                             if log_output:
-                                log_output.insert(tk.END, "⚠️ Fehler bei der Verbindung zum Arduino. Bitte erneut verbinden.\n")
+                                log_output.insert_handy(tk.END, "⚠️ Fehler bei der Verbindung zum Arduino. Bitte erneut verbinden.\n")
                                 log_output.see(tk.END)
                             ARDUINO_CONNECTION = False
                             break
@@ -439,7 +480,7 @@ def start_server():
                         break
 
             if log_output:
-                log_output.insert(tk.END, "🔌 Verbindung zum Client getrennt.\n")
+                log_output.insert_handy(tk.END, "🔌 Verbindung zum Client getrennt.\n")
                 log_output.see(tk.END)
 
         thread = threading.Thread(target=listen_for_clients, daemon=True)
@@ -454,7 +495,7 @@ def stop_server():
         server_socket.close()
         server_socket = None
     if log_output:
-        log_output.insert(tk.END, "🚫 Server gestoppt.\n")
+        log_output.insert_handy(tk.END, "🚫 Server gestoppt.\n")
         log_output.see(tk.END)
 
 def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des, v_des):
@@ -564,8 +605,9 @@ def update_angle_limit():
             log_output.see(tk.END)
 
 def clear_log():
+    # löscht nur das aktive Modus-Log
     if log_output:
-        log_output.delete("1.0", tk.END)
+        log_output.clear_active()
 
 def close_application():
     if messagebox.askokcancel("Programm beenden", "Möchten Sie das Programm wirklich beenden?"):
@@ -863,7 +905,7 @@ def _vr_cache_player_tick():
 
         # Arduino-Status einmalig warnen (nur beim ersten aktiven Tick)
         if not _vr_warn_arduino_once and not ARDUINO_CONNECTION:
-            log_output.insert("end", "⚠️ Unity spielt, aber keine Arduino-Verbindung – Ansteuerung wird übersprungen.\n")
+            log_output.insert_vr("end", "⚠️ Unity spielt, aber keine Arduino-Verbindung – Ansteuerung wird übersprungen.\n")
             log_output.see("end")
             _vr_warn_arduino_once = True
 
@@ -909,8 +951,8 @@ def start_vr_cache_player():
 # --------------------------- GUI-Logging & IMU-Ordner ---------------------------
 
 def _gui_log(msg: str):
-    # schreibt automatisch in beide Logs; thread-safe macht der Proxy selbst
-    log_output.insert("end", msg + "\n")
+    # Alles aus der REST-API (Unity/VR) gehört ins VR-Log.
+    log_output.insert_vr("end", msg + "\n")
 
 def _get_imu_folder() -> str | None:
     global IMU_DATA_FOLDER
@@ -1768,7 +1810,7 @@ class VRModePage(tk.Frame):
             # 1) Unity-Playback prüfen
             from python_rest_api import is_unity_playing, clear_all_jobs
             if is_unity_playing():
-                log_output.insert("end", "⛔ Reset nicht möglich: Unity spielt gerade ab.\n")
+                log_output.insert_vr("end", "⛔ Reset nicht möglich: Unity spielt gerade ab.\n")
                 log_output.see("end")
                 return
 
@@ -1785,11 +1827,11 @@ class VRModePage(tk.Frame):
                     unity_selected_label_var.set("(Noch keine Auswahl von Unity)")
 
             # 4) Loggen
-            log_output.insert("end", "✅ Reset durchgeführt: Cache geleert, Anzeige zurückgesetzt.\n")
+            log_output.insert_vr("end", "✅ Reset durchgeführt: Cache geleert, Anzeige zurückgesetzt.\n")
             log_output.see("end")
 
         except Exception as e:
-            log_output.insert("end", f"❌ Reset-Fehler: {e}\n")
+            log_output.insert_vr("end", f"❌ Reset-Fehler: {e}\n")
             log_output.see("end")
 
 # --------------------------- Handy-Modus Seite ---------------------------
@@ -1993,6 +2035,15 @@ class App(tk.Tk):
                 frame.pack_forget()
             self.pages[name].pack(fill="both", expand=True)
             self.current_page = name
+
+            # Aktives Log je nach Zielseite setzen
+            if name == "vr":
+                log_output.set_active("vr")
+            elif name == "handy":
+                log_output.set_active("handy")
+            else:
+                # Auf nicht-modalen Seiten nichts aktiv lassen
+                log_output.set_active(None)
 
         def go_home():
             go_to("menu")
