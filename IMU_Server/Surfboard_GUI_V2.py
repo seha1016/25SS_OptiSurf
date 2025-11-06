@@ -21,6 +21,7 @@ import traceback
 import os
 from pathlib import Path
 from typing import Tuple
+from PIL import Image, ImageTk  # Pillow optional
 from python_rest_api import start_rest_api_in_thread, set_hooks, is_unity_playing, get_latest_ready_data_for_current_selection
 
 matplotlib.use("TkAgg")
@@ -535,13 +536,28 @@ def update_port():
             log_output.see(tk.END)
 
 def update_angle_limit():
-    global angle_limit_deg
+    global angle_limit_deg, angle_limit
     try:
+        # Videoplayback aktiv? -> Änderungen am Winkellimit sind gesperrt
+        if is_unity_playing():
+            if log_output:
+                log_output.insert(tk.END, "⛔ Winkellimit kann während der Videowiedergabe nicht geändert werden.\n")
+                log_output.see(tk.END)
+            # Eingabefeld auf aktuellen Wert zurücksetzen
+            if angle_limit_entry:
+                angle_limit_entry.delete(0, tk.END)
+                angle_limit_entry.insert(0, str(angle_limit_deg))
+            return
+
+        # neuen Wert übernehmen
         new_limit = float(angle_limit_entry.get())
         angle_limit_deg = new_limit
+        angle_limit = math.radians(angle_limit_deg)  # sofort für VR-/Handy-Pfad wirksam
+
         if log_output:
-            log_output.insert(tk.END, f"🔄 Winkellimit auf {angle_limit_deg}° geändert.\n")
+            log_output.insert(tk.END, f"🔄 Winkellimit auf {angle_limit_deg:.1f}° geändert (wirksam für VR & Handy).\n")
             log_output.see(tk.END)
+
     except ValueError:
         if log_output:
             log_output.insert(tk.END, "⚠️ Ungültiges Winkellimit. Bitte eine Zahl eingeben.\n")
@@ -623,6 +639,14 @@ def handle_error(exception):
         log_output.insert(tk.END, f"⚠️ {error_message}\n{error_details}\n")
         log_output.see(tk.END)
     messagebox.showerror("Fehler", f"{error_message}\n\nDetails:\n{error_details}")
+
+def _clamp_bipolar_rad(x_rad: float, limit_deg: float) -> float:
+    """Begrenzt Winkel x (rad) auf ±limit_deg in rad."""
+    try:
+        lim = math.radians(max(0.0, float(limit_deg)))
+    except Exception:
+        lim = 0.0
+    return float(np.clip(x_rad, -lim, lim))
 
 def list_imu_files():
     try:
@@ -823,9 +847,13 @@ def _vr_cache_player_tick():
 
         # RPY (deg) → (rad)
         r_deg, p_deg, y_deg = pry[idx]
-        roll  = np.deg2rad(r_deg)
-        pitch = np.deg2rad(p_deg)
-        yaw   = np.deg2rad(y_deg)
+        roll_raw  = np.deg2rad(r_deg)
+        pitch_raw = np.deg2rad(p_deg)
+        yaw       = np.deg2rad(y_deg)
+
+        # Auf ±angle_limit_deg begrenzen (beidseitig)
+        roll  = _clamp_bipolar_rad(roll_raw,  angle_limit_deg)
+        pitch = _clamp_bipolar_rad(pitch_raw, angle_limit_deg)
 
         # virtueller Zeitstempel für Dynamik/Vel. (ms seit Start – oder real ms jetzt)
         # 'virtuell': Start auf "jetzt", + t_now*1000
@@ -1532,7 +1560,6 @@ class ConfigPage(tk.Frame):
             return
 
         try:
-            from PIL import Image, ImageTk  # Pillow optional
             p = Path(path)
             if not p.exists():
                 # versuche relativ zu Skript
