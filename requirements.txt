@@ -3,3 +3,5 @@ numpy
 pyserial
 requests
 tk
+fastapi
+uvicorn
