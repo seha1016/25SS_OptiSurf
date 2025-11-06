@@ -55,6 +55,20 @@ MaA    = 350.0   # Radius der Adapterplatte
 MpP    = 650.0   # Radius der Podestbasis
 L_init = 533.0   # Anfangslänge der Aktuatoren
 
+# ---- Persistente Konfiguration ----
+CONFIG_DIR = Path("config")
+CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+
+CONFIG_PATH   = CONFIG_DIR / "simulator.json"  # maßgeblich, wird geladen
+DEFAULT_PATH  = CONFIG_DIR / "default.json"    # Backup, wird NIE geladen
+DEFAULT_CONFIG = {
+    "MpMa": 570.0,
+    "MaA": 350.0,
+    "MpP": 650.0,
+    "L_init": 533.0,
+    "image_file": "images/geometric_sketch.png"
+}
+
 # Parameter für den Cubemars-Aktor (Winkelbereich in Grad)
 P_MIN_DEG = 0.0 # in °
 P_MAX_DEG = 360.0 # in °
@@ -65,6 +79,38 @@ P_ALT = [0.0, 1740761935209] # 2. Wert ist timestamp, diesen NICHT ändern!
 # Umrechnung in Radiant
 P_MIN = np.deg2rad(P_MIN_DEG)
 P_MAX = np.deg2rad(P_MAX_DEG)
+
+# --------------------------- Config-Handling ---------------------------
+def load_config() -> dict:
+    """Liest config.json oder legt sie mit Defaults an."""
+    cfg = DEFAULT_CONFIG.copy()
+    try:
+        if CONFIG_PATH.exists():
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                on_disk = json.load(f)
+            cfg.update({k: on_disk.get(k, v) for k, v in DEFAULT_CONFIG.items()})
+        else:
+            CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, indent=2)
+    except Exception as e:
+        print(f"[Config] Warnung, verwende Defaults: {e}")
+    return cfg
+
+def save_config(cfg: dict):
+    try:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+    except Exception as e:
+        messagebox.showerror("Fehler", f"Konfiguration konnte nicht gespeichert werden:\n{e}")
+
+def apply_config_to_globals(cfg: dict):
+    """Schreibt Konfigwerte in die globalen Variablen, die in der Kinematik verwendet werden."""
+    global MpMa, MaA, MpP, L_init
+    MpMa  = float(cfg.get("MpMa",  DEFAULT_CONFIG["MpMa"]))
+    MaA   = float(cfg.get("MaA",   DEFAULT_CONFIG["MaA"]))
+    MpP   = float(cfg.get("MpP",   DEFAULT_CONFIG["MpP"]))
+    L_init= float(cfg.get("L_init",DEFAULT_CONFIG["L_init"]))
 
 # --------------------------- Log-Proxy für GUI ---------------------------
 class _GuiMultiLogProxy:
@@ -1356,6 +1402,159 @@ class EditorPage(tk.Frame):
             self._fill_conv_preview([])
             _editor_log(f"❌ Konvertierungs-Vorschau fehlgeschlagen: {e}")
 
+# --------------------------- Konfigurationsseite ---------------------------
+class ConfigPage(tk.Frame):
+    """
+    Links: aktuelle Werte + Eingabefelder für neue Werte + Speichern.
+    Rechts: Bild aus /images (per Pillow, optional; sonst Tkinter PhotoImage).
+    """
+    def __init__(self, master, go_home):
+        super().__init__(master)
+        self.go_home = go_home
+        self.configure(padx=10, pady=10)
+
+        # Header
+        header = tk.Frame(self)
+        header.pack(fill="x")
+        tk.Label(header, text="Konfiguration", font=("Arial", 18, "bold")).pack(side="left")
+        tk.Button(header, text="Zurück zum Hauptmenü", command=self.go_home).pack(side="right")
+
+        body = tk.Frame(self)
+        body.pack(fill="both", expand=True, pady=10)
+        body.columnconfigure(0, weight=1, uniform="cols")
+        body.columnconfigure(1, weight=1, uniform="cols")
+        body.rowconfigure(0, weight=1)
+
+        # --- Linke Spalte: Formular
+        left = tk.Frame(body, borderwidth=2, relief="groove", padx=10, pady=10)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0,8))
+
+        # Werte laden
+        self.cfg = load_config()
+
+        # Tk-Variablen
+        self.var_MpMa  = tk.DoubleVar(value=self.cfg.get("MpMa",  DEFAULT_CONFIG["MpMa"]))
+        self.var_MaA   = tk.DoubleVar(value=self.cfg.get("MaA",   DEFAULT_CONFIG["MaA"]))
+        self.var_MpP   = tk.DoubleVar(value=self.cfg.get("MpP",   DEFAULT_CONFIG["MpP"]))
+        self.var_Linit = tk.DoubleVar(value=self.cfg.get("L_init",DEFAULT_CONFIG["L_init"]))
+        self.var_img   = tk.StringVar(value=self.cfg.get("image_file", DEFAULT_CONFIG["image_file"]))
+
+        # Formular: Zeilenweise Alt-/Neu-Wert
+        def _row(parent, r, label, cur_val, var):
+            tk.Label(parent, text=label, font=("Arial", 11, "bold")).grid(row=r, column=0, sticky="w", pady=4)
+            cur = tk.Label(parent, text=f"Aktuell: {cur_val:.3f} mm")
+            cur.grid(row=r, column=1, sticky="w")
+            ent = tk.Entry(parent, textvariable=var, width=12)
+            ent.grid(row=r, column=2, sticky="w", padx=(6,0))
+
+        form = tk.Frame(left)
+        form.grid(row=0, column=0, sticky="nw")
+
+        _row(form, 0, "MpMa (Höhe Montagepunkt)", self.var_MpMa.get(), self.var_MpMa)
+        _row(form, 1, "MaA (Radius Adapterplatte)", self.var_MaA.get(), self.var_MaA)
+        _row(form, 2, "MpP (Radius Podestbasis)", self.var_MpP.get(), self.var_MpP)
+        _row(form, 3, "L_init (Aktuatorlänge)", self.var_Linit.get(), self.var_Linit)
+
+        # Bildpfad (optional änderbar)
+        tk.Label(form, text="Bilddatei (optional)", font=("Arial", 11, "bold")).grid(row=4, column=0, sticky="w", pady=(12,4))
+        tk.Entry(form, textvariable=self.var_img, width=32).grid(row=4, column=1, columnspan=2, sticky="w")
+
+        # Speichern-Button
+        def _save():
+            try:
+                # Werte sammeln
+                new_cfg = {
+                    "MpMa":   float(self.var_MpMa.get()),
+                    "MaA":    float(self.var_MaA.get()),
+                    "MpP":    float(self.var_MpP.get()),
+                    "L_init": float(self.var_Linit.get()),
+                    "image_file": (self.var_img.get().strip() or DEFAULT_CONFIG["image_file"])
+                }
+
+                # Sicherheitsabfrage
+                proceed = messagebox.askokcancel(
+                    "Werte überschreiben?",
+                    "Die Konfigurationswerte werden dauerhaft gespeichert.\n"
+                    "Fortfahren?"
+                )
+                if not proceed:
+                    return
+
+                # Persistieren
+                save_config(new_cfg)
+
+                # Hinweis
+                messagebox.showinfo(
+                    "Gespeichert", 
+                    "Konfiguration in simulator.json gespeichert, aber noch nicht global übernommen.\n"
+                    "Hierfür muss das Programm neu gestartet werden."
+                )
+
+                # Anzeigen „Aktuell“-Werte aktualisieren (nur Anzeige)
+                self.cfg = new_cfg
+                for child in form.grid_slaves():
+                    child.destroy()
+                _row(form, 0, "MpMa (Höhe Montagepunkt)", self.cfg["MpMa"], self.var_MpMa)
+                _row(form, 1, "MaA (Radius Adapterplatte)", self.cfg["MaA"], self.var_MaA)
+                _row(form, 2, "MpP (Radius Podestbasis)", self.cfg["MpP"], self.var_MpP)
+                _row(form, 3, "L_init (Aktuatorlänge)", self.cfg["L_init"], self.var_Linit)
+                tk.Label(form, text="Bilddatei (optional)", font=("Arial", 11, "bold")).grid(row=4, column=0, sticky="w", pady=(12,4))
+                tk.Entry(form, textvariable=self.var_img, width=32).grid(row=4, column=1, columnspan=2, sticky="w")
+
+                self._load_image()
+
+            except Exception as e:
+                handle_error(e)
+
+        tk.Button(left, text="Speichern", command=_save).grid(row=1, column=0, sticky="w", pady=(12,0))
+
+        # --- Rechte Spalte: Bild
+        right = tk.Frame(body, borderwidth=2, relief="groove", padx=10, pady=10)
+        right.grid(row=0, column=1, sticky="nsew", padx=(8,0))
+        right.rowconfigure(1, weight=1)
+        right.columnconfigure(0, weight=1)
+
+        tk.Label(right, text="Geometrie", font=("Arial", 14, "bold")).grid(row=0, column=0, sticky="w")
+        self.img_label = tk.Label(right)
+        self.img_label.grid(row=1, column=0, sticky="nsew", pady=(6,0))
+
+        self._pil_img = None  # Referenzen halten
+        self._tk_img = None
+
+        self._load_image()
+
+    def _load_image(self):
+        """Versucht Pillow (JPEG/PNG), sonst Tkinter PhotoImage (PNG/GIF)."""
+        path = self.var_img.get()
+        if not path:
+            self.img_label.config(text="(Kein Bild konfiguriert)")
+            self._tk_img = None; self._pil_img = None
+            return
+
+        try:
+            from PIL import Image, ImageTk  # Pillow optional
+            p = Path(path)
+            if not p.exists():
+                # versuche relativ zu Skript
+                p = Path(__file__).parent / path
+            img = Image.open(p).convert("RGB")
+            # max Breite/Höhe sinnvoll begrenzen
+            max_w, max_h = 700, 600
+            img.thumbnail((max_w, max_h))
+            self._pil_img = img
+            self._tk_img = ImageTk.PhotoImage(self._pil_img)
+            self.img_label.config(image=self._tk_img, text="")
+        except Exception:
+            # Fallback: Tkinter PhotoImage (unterstützt meist PNG/GIF)
+            try:
+                p = path
+                if not os.path.exists(p):
+                    p = os.path.join(os.path.dirname(__file__), path)
+                self._tk_img = tk.PhotoImage(file=p)
+                self.img_label.config(image=self._tk_img, text="")
+            except Exception as e2:
+                self.img_label.config(text=f"(Bild konnte nicht geladen werden:\n{e2})")
+                self._tk_img = None; self._pil_img = None
 
 
 # --------------------------- VR-Modus Seite ---------------------------
@@ -1774,7 +1973,7 @@ class App(tk.Tk):
         # Seiten erzeugen
         self.pages["menu"]   = MainMenuPage(self.container, go_to)
         self.pages["editor"] = EditorPage(self.container, go_home)
-        self.pages["config"] = PlaceholderPage(self.container, "Konfiguration", go_home)
+        self.pages["config"] = ConfigPage(self.container, go_home)
         self.pages["vr"]     = VRModePage(self.container, go_home)
         self.pages["handy"]  = HandyModePage(self.container, go_home)
 
@@ -1817,6 +2016,9 @@ class App(tk.Tk):
 
 # --------------------------- Start ---------------------------
 if __name__ == "__main__":
+    # Konfig laden und in Globals anwenden
+    _cfg = load_config()
+    apply_config_to_globals(_cfg)
     root = App()
     try:
         set_hooks(
