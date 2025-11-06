@@ -63,8 +63,8 @@ V_MAX = 8.0 # in °/s
 P_ALT = [0.0, 1740761935209] # 2. Wert ist timestamp, diesen NICHT ändern!
 
 # Umrechnung in Radiant
-P_MIN = P_MIN_DEG / 180.0 * math.pi
-P_MAX = P_MAX_DEG / 180.0 * math.pi
+P_MIN = np.deg2rad(P_MIN_DEG)
+P_MAX = np.deg2rad(P_MAX_DEG)
 
 # --------------------------- Log-Proxy für GUI ---------------------------
 class _GuiMultiLogProxy:
@@ -877,7 +877,7 @@ class PlaceholderPage(tk.Frame):
         super().__init__(master)
         self.configure(padx=20, pady=20)
         tk.Label(self, text=title, font=("Arial", 22, "bold")).pack(pady=10)
-        tk.Label(self, text="Diese Ansicht ist noch leer. Hier kannst du später deine Oberfläche implementieren.",
+        tk.Label(self, text="Diese Ansicht ist noch leer.",
                  font=("Arial", 12)).pack(pady=10)
         ttk.Separator(self, orient="horizontal").pack(fill="x", pady=10)
         tk.Button(self, text="Zurück zum Hauptmenü", command=go_home).pack(pady=10)
