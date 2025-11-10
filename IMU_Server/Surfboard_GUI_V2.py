@@ -504,6 +504,8 @@ def update_angle_limit():
             log_output.insert(tk.END, "⚠️ Ungültiges Winkellimit. Bitte eine Zahl eingeben.\n")
             log_output.see(tk.END)
 
+# --------------------------------------------------
+
 def clear_log():
     # löscht nur das aktive Modus-Log
     if log_output:
@@ -699,27 +701,6 @@ def build_imu_npz(raw6: np.ndarray, t: np.ndarray, pry: np.ndarray, name: str,
 
     np.savez_compressed(out_path, data=data, meta=np.array(json.dumps(meta), dtype=str))
     return out_path
-
-def run_editor_pipeline(input_path: Path, rate_hz: float, start_s: float, end_s: float,
-                        clip_name: str, save_folder: Path, init_yaw_deg: float = 0.0):
-    # 1) Laden
-    if input_path.suffix.lower() == ".bin":
-        raw6 = load_raw_imu_bin(input_path)
-    elif input_path.suffix.lower() == ".csv":
-        raw6 = load_raw_imu_csv(input_path)
-    else:
-        raise RuntimeError("Nur BIN oder CSV als Rohformat unterstützt.")
-
-    # 2) Zuschneiden
-    raw6_c, t = crop_by_time(raw6, rate_hz, start_s, end_s)
-
-    # 3) PRY
-    pry = compute_pry(raw6_c, t, alpha=0.98, init_yaw_deg=init_yaw_deg)
-
-    # 4) Speichern
-    out_path = save_folder / clip_name
-    final_path = build_imu_npz(raw6_c, t, pry, clip_name, rate_hz, start_s, end_s, out_path)
-    return final_path
 
 # ===== VR-Cache-Player (global – unabhängig vom Handy-Server) =====
 _vr_tick_ms = 16  # ~60 Hz GUI-Tick; Abtastung der Daten richtet sich nach 't'
