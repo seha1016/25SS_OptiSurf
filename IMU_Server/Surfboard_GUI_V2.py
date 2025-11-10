@@ -44,9 +44,9 @@ TIMESTAMP = 0
 IMU_DATA_FOLDER = "Aktuell kein Ordner ausgewählt..."
 
 # Name der IMU-Sensoren auf dem Handy (diese so bennennen wir in der HyperIMU-App)
-accelerometer = "lsm6dso lsm6dso accelerometer"
-gyroscope = "lsm6dso lsm6dso gyroscope"
-orientation_sensor = "orientation sensor"
+ACCELEROMETER = "lsm6dso lsm6dso accelerometer"
+GYROSCOPE = "lsm6dso lsm6dso gyroscope"
+ORIENTATION_SENSOR = "orientation sensor"
 
 # Standard-Winkellimit
 ANGLE_LIMIT_DEG = 13 # in °
@@ -223,14 +223,14 @@ def complementary_filter(acc_angle, gyro_rate, dt, alpha=0.98):
     return alpha * (acc_angle + gyro_rate * dt) + (1 - alpha) * acc_angle
 
 def process_imu_data(json_data):
-    global TIMESTAMP
+    global TIMESTAMP, ACCELEROMETER, GYROSCOPE, ORIENTATION_SENSOR
     try:
         imu_data = json.loads(json_data)
 
         # Sensorwerte extrahieren
-        acceleration = imu_data.get(accelerometer, [0, 0, 0])
-        gyro = imu_data.get(gyroscope, [0, 0, 0])
-        orientation = imu_data.get(orientation_sensor, [0, 0, 0])
+        acceleration = imu_data.get(ACCELEROMETER, [0, 0, 0])
+        gyro = imu_data.get(GYROSCOPE, [0, 0, 0])
+        orientation = imu_data.get(ORIENTATION_SENSOR, [0, 0, 0])
 
         TIMESTAMP = imu_data.get("Timestamp", "Keine Zeitangabe")
         if log_output:
