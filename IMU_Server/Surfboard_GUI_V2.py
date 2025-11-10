@@ -22,9 +22,11 @@ import os
 from pathlib import Path
 from typing import Tuple
 from PIL import Image, ImageTk  # Pillow optional
+import logging
 
 from python_rest_api import start_rest_api_in_thread, set_hooks, is_unity_playing, get_latest_ready_data_for_current_selection, is_unity_playing, clear_all_jobs
 from config_handler import load_config, save_config, apply_config_to_globals
+from log_proxy import _GuiMultiLogProxy
 
 matplotlib.use("TkAgg")
 
@@ -90,94 +92,7 @@ DEFAULT_CONFIG = {
     "image_file": "images/geometric_sketch.png"
 }
 
-# --------------------------- Log-Proxy für GUI ---------------------------
-class _GuiMultiLogProxy:
-    def __init__(self):
-        self.vr = None
-        self.handy = None
-        self._active = None  # "vr" | "handy"
-
-    # Bind-Methoden, in den Page-ctrs aufrufen
-    def bind_vr(self, widget):
-        self.vr = widget
-
-    def bind_handy(self, widget):
-        self.handy = widget
-
-    # --- Aktiven Kanal setzen (wird beim Seitenwechsel gesetzt)
-    def set_active(self, mode: str):
-        self._active = mode if mode in ("vr", "handy") else None
-
-    # --- Gezielte Inserts (um Modus strikt zu trennen)
-    def insert_vr(self, index, text):
-        self._safe_write(self.vr, index, text)
-
-    def insert_handy(self, index, text):
-        self._safe_write(self.handy, index, text)
-
-    # --- Kontextabhängiger Insert (nutzt aktuellen aktiven Modus)
-    def insert(self, index, text):
-        if self._active == "vr":
-            self._safe_write(self.vr, index, text)
-        elif self._active == "handy":
-            self._safe_write(self.handy, index, text)
-        # Falls kein aktiver Modus gesetzt: nirgendwohin schreiben (stille Trennung)
-
-    # --- Scroll-into-view im aktiven Modus
-    def see(self, index):
-        if self._active == "vr":
-            self._safe_see(self.vr, index)
-        elif self._active == "handy":
-            self._safe_see(self.handy, index)
-
-    # --- Log löschen (nur aktives)
-    def clear_active(self):
-        if self._active == "vr":
-            self._safe_clear(self.vr)
-        elif self._active == "handy":
-            self._safe_clear(self.handy)
-
-    # Optional gezielt:
-    def clear_vr(self):
-        self._safe_clear(self.vr)
-
-    def clear_handy(self):
-        self._safe_clear(self.handy)
-
-    # --- interne Helfer (thread-safe via .after)
-    def _safe_write(self, widget, index, text):
-        if widget is None:
-            return
-        try:
-            widget.after(0, lambda: (widget.insert(index, text), widget.see("end")))
-        except Exception:
-            try:
-                widget.insert(index, text); widget.see("end")
-            except Exception:
-                pass
-
-    def _safe_see(self, widget, index):
-        if widget is None:
-            return
-        try:
-            widget.after(0, lambda: widget.see(index))
-        except Exception:
-            try:
-                widget.see(index)
-            except Exception:
-                pass
-
-    def _safe_clear(self, widget):
-        if widget is None:
-            return
-        try:
-            widget.after(0, lambda: widget.delete("1.0", "end"))
-        except Exception:
-            try:
-                widget.delete("1.0", "end")
-            except Exception:
-                pass
-
+# ------------ Logging Handler für GUI-Textfelder --------------
 
 # Globale Instanz – bleibt für alte Helferfunktionen der bekannte Name
 log_output = _GuiMultiLogProxy()
