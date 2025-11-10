@@ -676,32 +676,6 @@ def compute_pry(raw6: np.ndarray, t: np.ndarray, alpha: float = 0.98, init_yaw_d
 
     return np.stack([roll, pitch, yaw], axis=1).astype(np.float32)
 
-def build_imu_npz(raw6: np.ndarray, t: np.ndarray, pry: np.ndarray, name: str,
-                  rate_hz: float, start_s: float, end_s: float, out_path: Path):
-    n = raw6.shape[0]
-    sample_id = np.arange(n, dtype=np.float32)
-    data = np.concatenate([
-        sample_id.reshape(-1,1),
-        t.reshape(-1,1).astype(np.float32),
-        raw6.astype(np.float32),
-        pry.astype(np.float32)
-    ], axis=1).astype(np.float32, copy=False)  # (N, 11)
-
-    meta = {
-        "rate_hz": float(rate_hz),
-        "start_s": float(start_s),
-        "end_s": float(end_s),
-        "name": str(name),
-        "created_iso": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "source": "ESP32_BIN|CSV"
-    }
-    out_path = out_path.with_suffix("")  # falls Nutzer .npz vergisst
-    if not out_path.name.endswith(".imu.npz"):
-        out_path = out_path.parent / (out_path.name + ".imu.npz")
-
-    np.savez_compressed(out_path, data=data, meta=np.array(json.dumps(meta), dtype=str))
-    return out_path
-
 # ===== VR-Cache-Player (global – unabhängig vom Handy-Server) =====
 _vr_tick_ms = 16  # ~60 Hz GUI-Tick; Abtastung der Daten richtet sich nach 't'
 _vr_play_started_at = None  # monotonic() bei Start des Videos
@@ -1106,17 +1080,60 @@ class EditorPage(tk.Frame):
             if not self.save_folder:
                 raise RuntimeError("Kein Zielordner gewählt.")
 
-            cc = self.conv_cache
             # Achtung: PRY/Zeit/Rate stammen aus Konvertierung (inkl. evtl. Downsampling für Export)
-            out = build_imu_npz(
-                raw6=cc["raw6"], t=cc["t"], pry=cc["pry"],
-                name=cc["name"], rate_hz=cc["rate_eff"],
-                start_s=cc["start_s"], end_s=cc["end_s"],
-                out_path=(self.save_folder / cc["name"])
-            )
+            out = self._build_imu_npz()
             _editor_log(f"💾 Gespeichert: {out}")
         except Exception as e:
-            _editor_log(f"❌ Speichern fehlgeschlagen: {e}")    
+            _editor_log(f"❌ Speichern fehlgeschlagen: {e}")
+
+    def _build_imu_npz(self):
+        """
+        Baut die .imu.npz aus dem zuletzt erzeugten conv_cache.
+        Benutzt self.conv_cache und self.save_folder (wie vom Editor-UI gesetzt).
+        Liefert den Pfad der gespeicherten Datei zurück.
+        """
+        if not hasattr(self, "conv_cache") or not self.conv_cache:
+            raise RuntimeError("Kein konvertiertes Ergebnis vorhanden (conv_cache fehlt).")
+        if not hasattr(self, "save_folder") or not self.save_folder:
+            raise RuntimeError("Kein Zielordner gewählt (save_folder fehlt).")
+
+        cc = self.conv_cache
+        raw6 = cc.get("raw6")
+        t = cc.get("t")
+        pry = cc.get("pry")
+        name = cc.get("name", "unnamed")
+        rate_hz = cc.get("rate_eff", float(self.rate_var.get()))
+        start_s = cc.get("start_s", 0.0)
+        end_s = cc.get("end_s", 0.0)
+
+        if raw6 is None or t is None or pry is None:
+            raise RuntimeError("conv_cache unvollständig (raw6/t/pry fehlen).")
+
+        # Aufbau: sample_id, t, raw6(6), pry(3) -> (N,11)
+        n = int(raw6.shape[0])
+        sample_id = np.arange(n, dtype=np.float32)
+        data = np.concatenate([
+            sample_id.reshape(-1, 1),
+            t.reshape(-1, 1).astype(np.float32),
+            raw6.astype(np.float32),
+            pry.astype(np.float32)
+        ], axis=1).astype(np.float32, copy=False)
+
+        meta = {
+            "rate_hz": float(rate_hz),
+            "start_s": float(start_s),
+            "end_s": float(end_s),
+            "name": str(name),
+            "created_iso": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "source": "ESP32_BIN|CSV"
+        }
+
+        out_path = (self.save_folder / name).with_suffix("")  # falls Nutzer .npz vergisst
+        if not out_path.name.endswith(".imu.npz"):
+            out_path = out_path.parent / (out_path.name + ".imu.npz")
+
+        np.savez_compressed(out_path, data=data, meta=np.array(json.dumps(meta), dtype=str))
+        return out_path
 
     # ----- Helpers -----
     def _load_raw6(self, path: Path) -> np.ndarray:
