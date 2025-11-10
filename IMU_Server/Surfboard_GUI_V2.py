@@ -29,8 +29,8 @@ matplotlib.use("TkAgg")
 # --------------------------- Globale Variablen ---------------------------
 HOST = "0.0.0.0"
 PORT = 12345
-server_running = False
-server_socket = None
+SERVER_RUNNING = False
+SERVER_SOCKET = None
 USE_ARDUINO = False  # Falls Arduino vorhanden: True setzen
 ARDUINO_CONNECTION = False
 ARDUINO_ERROR = False
@@ -43,11 +43,13 @@ URL_SEND = True
 TIMESTAMP = 0
 IMU_DATA_FOLDER = "Aktuell kein Ordner ausgewählt..."
 
-# Standard-Winkellimit (in Grad)
-angle_limit_deg = 13
-angle_limit = angle_limit_deg / 180.0 * math.pi
+# Standard-Winkellimit
+ANGLE_LIMIT_DEG = 13 # in °
+ANGLE_LIMIT = np.deg2rad(ANGLE_LIMIT_DEG)
 
-roll_data, pitch_data, yaw_data = [], [], []  # Daten für den Plot
+# Datenpuffer für Plots
+ROLL_DATA, PITCH_DATA, YAW_DATA = [], [], []  # Daten für den Handy-Plot
+ROLL_DATA_VR, PITCH_DATA_VR, YAW_DATA_VR = [], [], []  # Daten für den VR-Plot
 
 # Konstanten für die Berechnung der Motorpositionen
 # Geometrische Parameter (in mm)
@@ -56,7 +58,18 @@ MaA    = 350.0   # Radius der Adapterplatte
 MpP    = 650.0   # Radius der Podestbasis
 L_init = 533.0   # Anfangslänge der Aktuatoren
 
-# ---- Persistente Konfiguration ----
+# Parameter für den Cubemars-Aktor (Winkelbereich in Grad)
+P_MIN_DEG = 0.0 # in °
+P_MAX_DEG = 360.0 # in °
+V_MIN = -8.0 # in °/s
+V_MAX = 8.0 # in °/s
+P_ALT = [0.0, 1740761935209] # 2. Wert ist timestamp, diesen NICHT ändern!
+
+# Umrechnung in Radiant
+P_MIN = np.deg2rad(P_MIN_DEG)
+P_MAX = np.deg2rad(P_MAX_DEG)
+
+# --------------------- Persistente Konfiguration -----------------------
 CONFIG_DIR = Path("config")
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -69,17 +82,6 @@ DEFAULT_CONFIG = {
     "L_init": 533.0,
     "image_file": "images/geometric_sketch.png"
 }
-
-# Parameter für den Cubemars-Aktor (Winkelbereich in Grad)
-P_MIN_DEG = 0.0 # in °
-P_MAX_DEG = 360.0 # in °
-V_MIN = -8.0 # in °/s
-V_MAX = 8.0 # in °/s
-P_ALT = [0.0, 1740761935209] # 2. Wert ist timestamp, diesen NICHT ändern!
-
-# Umrechnung in Radiant
-P_MIN = np.deg2rad(P_MIN_DEG)
-P_MAX = np.deg2rad(P_MAX_DEG)
 
 # --------------------------- Config-Handling ---------------------------
 def load_config() -> dict:
@@ -242,9 +244,9 @@ def process_imu_data(json_data):
         pitch_filtered = complementary_filter(np.deg2rad(pitch), gyro[1], dt)
         yaw_filtered   = complementary_filter(np.deg2rad(yaw),   gyro[2], dt, alpha=0.5)
 
-        angle_limit = np.deg2rad(angle_limit_deg)
-        roll_filtered  = np.clip(roll_filtered,  -angle_limit, angle_limit)
-        pitch_filtered = np.clip(pitch_filtered, -angle_limit, angle_limit)
+        ANGLE_LIMIT = np.deg2rad(ANGLE_LIMIT_DEG)
+        roll_filtered  = np.clip(roll_filtered,  -ANGLE_LIMIT, ANGLE_LIMIT)
+        pitch_filtered = np.clip(pitch_filtered, -ANGLE_LIMIT, ANGLE_LIMIT)
 
         return roll_filtered, pitch_filtered, yaw_filtered
 
@@ -287,8 +289,8 @@ def calculate_actuator_positions(roll, pitch, yaw):
         angle_x_trans = angle_x * math.cos(angle_z) - angle_y * math.sin(angle_z)
         angle_y_trans = angle_x * math.sin(angle_z) + angle_y * math.cos(angle_z)
 
-        angle_x_trans = max(min(angle_x_trans, angle_limit), -angle_limit)
-        angle_y_trans = max(min(angle_y_trans, angle_limit), -angle_limit)
+        angle_x_trans = max(min(angle_x_trans, ANGLE_LIMIT), -ANGLE_LIMIT)
+        angle_y_trans = max(min(angle_y_trans, ANGLE_LIMIT), -ANGLE_LIMIT)
 
         R_alpha = [
             [1, 0, 0],
@@ -391,14 +393,14 @@ def get_local_ip():
     return socket.gethostbyname(socket.gethostname())
 
 def drive_to_zero():
-    if USE_ARDUINO and not server_running:
+    if USE_ARDUINO and not SERVER_RUNNING:
         send_to_arduino([0, 0, 0, 0, 0])
         root.after(5000, lambda: log_output.insert(tk.END, "⏳ 5 Sekunden gewartet.\n"))
         log_output.insert(tk.END, "✅ Grundposition angefahren.\n")
     else:
         if not USE_ARDUINO:
             messagebox.showinfo("Warnung", "Keine Verbindung zum Arduino. Grundposition kann nicht angefahren werden.")
-        if server_running:
+        if SERVER_RUNNING:
             messagebox.showinfo("Warnung", "Server läuft. Bevor die Grundposition angefahren werden kann, muss der Server gestoppt werden.")
     if log_output:
         log_output.see(tk.END)
@@ -414,9 +416,9 @@ def ping_arduino():
     return response.returncode == 0
 
 def start_server():
-    global server_socket, server_running, USE_ARDUINO, ARDUINO_ERROR, ARDUINO_CONNECTION
+    global SERVER_SOCKET, SERVER_RUNNING, USE_ARDUINO, ARDUINO_ERROR, ARDUINO_CONNECTION
     try:
-        if server_running:
+        if SERVER_RUNNING:
             messagebox.showwarning("Warnung", f"Der Server läuft bereits auf {get_local_ip()}:{PORT}.")
             return
 
@@ -438,20 +440,20 @@ def start_server():
                 ARDUINO_ERROR = False
                 messagebox.showinfo("Info", "Ping-Test zum Arduino erfolgreich. Server wird gestartet.")
 
-        server_running = True
+        SERVER_RUNNING = True
 
-        server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        server_socket.bind((HOST, PORT))
-        server_socket.listen()
+        SERVER_SOCKET = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        SERVER_SOCKET.bind((HOST, PORT))
+        SERVER_SOCKET.listen()
 
         if log_output:
             log_output.insert_handy(tk.END, f"✅ Server gestartet auf {get_local_ip()}:{PORT}\n")
             log_output.see(tk.END)
 
         def listen_for_clients():
-            while server_running:
+            while SERVER_RUNNING:
                 try:
-                    client_socket, client_address = server_socket.accept()
+                    client_socket, client_address = SERVER_SOCKET.accept()
                     if log_output:
                         log_output.insert_handy(tk.END, f"✅ Verbunden mit {client_address}\n")
                         log_output.see(tk.END)
@@ -462,7 +464,7 @@ def start_server():
 
         def handle_client(client_socket):
             with client_socket:
-                while server_running:
+                while SERVER_RUNNING:
                     try:
                         json_data = client_socket.recv(1024).decode("utf-8")
                         if not json_data:
@@ -489,11 +491,11 @@ def start_server():
         handle_error(e)
 
 def stop_server():
-    global server_socket, server_running
-    server_running = False
-    if server_socket:
-        server_socket.close()
-        server_socket = None
+    global SERVER_SOCKET, SERVER_RUNNING
+    SERVER_RUNNING = False
+    if SERVER_SOCKET:
+        SERVER_SOCKET.close()
+        SERVER_SOCKET = None
     if log_output:
         log_output.insert_handy(tk.END, "🚫 Server gestoppt.\n")
         log_output.see(tk.END)
@@ -515,17 +517,17 @@ def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des, v
             f"Cubemars Geschwindigkeit: {v_des:.3f}°/s\n"
         )
 
-    if len(roll_data) > 100:
-        roll_data.pop(0); pitch_data.pop(0); yaw_data.pop(0)
-    roll_data.append(np.rad2deg(roll))
-    pitch_data.append(np.rad2deg(pitch))
-    yaw_data.append(np.rad2deg(yaw))
+    if len(ROLL_DATA) > 100:
+        ROLL_DATA.pop(0); PITCH_DATA.pop(0); YAW_DATA.pop(0)
+    ROLL_DATA.append(np.rad2deg(roll))
+    PITCH_DATA.append(np.rad2deg(pitch))
+    YAW_DATA.append(np.rad2deg(yaw))
 
 def update_plot(i):
     ax.clear()
-    ax.plot(roll_data,  label="Roll",  color="r")
-    ax.plot(pitch_data, label="Pitch", color="g")
-    ax.plot(yaw_data,   label="Yaw",   color="b")
+    ax.plot(ROLL_DATA,  label="Roll",  color="r")
+    ax.plot(PITCH_DATA, label="Pitch", color="g")
+    ax.plot(YAW_DATA,   label="Yaw",   color="b")
     ax.set_ylim([-360, 360])
     ax.set_title("IMU Orientation")
     ax.set_xlabel("Time")
@@ -554,9 +556,9 @@ def update_plot_vr(i=None):
     if ax_vr is None:
         return
     ax_vr.clear()
-    ax_vr.plot(roll_data_vr,  label="Roll")
-    ax_vr.plot(pitch_data_vr, label="Pitch")
-    ax_vr.plot(yaw_data_vr,   label="Yaw")
+    ax_vr.plot(ROLL_DATA_VR,  label="Roll")
+    ax_vr.plot(PITCH_DATA_VR, label="Pitch")
+    ax_vr.plot(YAW_DATA_VR,   label="Yaw")
     ax_vr.set_ylim([-360, 360])
     ax_vr.set_title("IMU Orientation (VR)")
     ax_vr.set_xlabel("Time")
@@ -577,7 +579,7 @@ def update_port():
             log_output.see(tk.END)
 
 def update_angle_limit():
-    global angle_limit_deg, angle_limit
+    global ANGLE_LIMIT_DEG, ANGLE_LIMIT
     try:
         # Videoplayback aktiv? -> Änderungen am Winkellimit sind gesperrt
         if is_unity_playing():
@@ -587,16 +589,16 @@ def update_angle_limit():
             # Eingabefeld auf aktuellen Wert zurücksetzen
             if angle_limit_entry:
                 angle_limit_entry.delete(0, tk.END)
-                angle_limit_entry.insert(0, str(angle_limit_deg))
+                angle_limit_entry.insert(0, str(ANGLE_LIMIT_DEG))
             return
 
         # neuen Wert übernehmen
         new_limit = float(angle_limit_entry.get())
-        angle_limit_deg = new_limit
-        angle_limit = math.radians(angle_limit_deg)  # sofort für VR-/Handy-Pfad wirksam
+        ANGLE_LIMIT_DEG = new_limit
+        ANGLE_LIMIT = math.radians(ANGLE_LIMIT_DEG)  # sofort für VR-/Handy-Pfad wirksam
 
         if log_output:
-            log_output.insert(tk.END, f"🔄 Winkellimit auf {angle_limit_deg:.1f}° geändert (wirksam für VR & Handy).\n")
+            log_output.insert(tk.END, f"🔄 Winkellimit auf {ANGLE_LIMIT_DEG:.1f}° geändert (wirksam für VR & Handy).\n")
             log_output.see(tk.END)
 
     except ValueError:
@@ -894,8 +896,8 @@ def _vr_cache_player_tick():
         yaw       = np.deg2rad(y_deg)
 
         # Auf ±angle_limit_deg begrenzen (beidseitig)
-        roll  = _clamp_bipolar_rad(roll_raw,  angle_limit_deg)
-        pitch = _clamp_bipolar_rad(pitch_raw, angle_limit_deg)
+        roll  = _clamp_bipolar_rad(roll_raw,  ANGLE_LIMIT_DEG)
+        pitch = _clamp_bipolar_rad(pitch_raw, ANGLE_LIMIT_DEG)
 
         # virtueller Zeitstempel für Dynamik/Vel. (ms seit Start – oder real ms jetzt)
         # 'virtuell': Start auf "jetzt", + t_now*1000
@@ -926,15 +928,15 @@ def _vr_cache_player_tick():
             update_gui_vr(roll, pitch, yaw, lin1, lin2, lin3, p_des, v_des)
 
         # VR-Plot-Puffer füllen (deg)
-        roll_data_vr.append(np.rad2deg(roll))
-        pitch_data_vr.append(np.rad2deg(pitch))
-        yaw_data_vr.append(np.rad2deg(yaw))
+        ROLL_DATA_VR.append(np.rad2deg(roll))
+        PITCH_DATA_VR.append(np.rad2deg(pitch))
+        YAW_DATA_VR.append(np.rad2deg(yaw))
         # optional: Länge begrenzen
         maxlen = 500
-        if len(roll_data_vr) > maxlen:
-            del roll_data_vr[:-maxlen]
-            del pitch_data_vr[:-maxlen]
-            del yaw_data_vr[:-maxlen]
+        if len(ROLL_DATA_VR) > maxlen:
+            del ROLL_DATA_VR[:-maxlen]
+            del PITCH_DATA_VR[:-maxlen]
+            del YAW_DATA_VR[:-maxlen]
 
         # Ende erreicht? – Bei Loop-Video kann Unity erneut /unity/state setzen → wir laufen bis t_last und halten dann an.
         # (Kein Autoloop hier; Loopen steuert Unity via Videoplayer)
@@ -1640,7 +1642,7 @@ port_arduino_var = None
 fig_vr = None
 ax_vr = None
 ani_vr = None
-roll_data_vr, pitch_data_vr, yaw_data_vr = [], [], []
+ROLL_DATA_VR, PITCH_DATA_VR, YAW_DATA_VR = [], [], []
 unity_selected_label_var = None
 
 class VRModePage(tk.Frame):
@@ -1749,7 +1751,7 @@ class VRModePage(tk.Frame):
         ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
         tk.Label(control_frame_2, text="Winkellimit der Kippung (°):").pack(pady=2)
         angle_limit_entry = tk.Entry(control_frame_2)
-        angle_limit_entry.insert(0, str(angle_limit_deg))
+        angle_limit_entry.insert(0, str(ANGLE_LIMIT_DEG))
         angle_limit_entry.pack(pady=2)
         tk.Button(control_frame_2, text="Winkellimit aktualisieren", command=update_angle_limit).pack(pady=2)
 
@@ -1848,7 +1850,7 @@ port_arduino_var = None
 fig = None
 ax = None
 ani = None
-roll_data, pitch_data, yaw_data = [], [], []
+ROLL_DATA, PITCH_DATA, YAW_DATA = [], [], []
 
 class HandyModePage(tk.Frame):
     def __init__(self, master, go_home):
@@ -1940,7 +1942,7 @@ class HandyModePage(tk.Frame):
         ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
         tk.Label(control_frame_2, text="Winkellimit der Kippung (°):").pack(pady=2)
         angle_limit_entry = tk.Entry(control_frame_2)
-        angle_limit_entry.insert(0, str(angle_limit_deg))
+        angle_limit_entry.insert(0, str(ANGLE_LIMIT_DEG))
         angle_limit_entry.pack(pady=2)
         tk.Button(control_frame_2, text="Winkellimit aktualisieren", command=update_angle_limit).pack(pady=2)
 
@@ -2017,7 +2019,7 @@ class App(tk.Tk):
             # Wenn wir gerade auf "handy" sind und wegwechseln wollen:
             if self.current_page == "handy" and name != "handy":
                 # globalen Server-Status prüfen
-                if server_running:
+                if SERVER_RUNNING:
                     proceed = messagebox.askokcancel(
                         "Server läuft",
                         "Der Server ist noch aktiv. Soll er gestoppt werden?"
