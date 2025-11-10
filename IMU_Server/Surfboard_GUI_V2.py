@@ -11,7 +11,7 @@ import matplotlib
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-import numpy as np, json, struct, time
+import numpy as np, json, time
 import serial
 import math
 from datetime import datetime, timezone
@@ -337,34 +337,6 @@ def calculate_actuator_positions(roll, pitch, yaw):
         handle_error(e)
         return None, None, None, None, None
 
-def send_data_via_url(values):
-    url = f"http://{IP_ARDUINO}/update?data=" + ",".join(map(str, values))
-    try:
-        response = requests.get(url, timeout=5)
-        print("📡 Antwort vom Arduino:", response.text)
-    except requests.RequestException as e:
-        print("⚠️ Fehler beim Senden der Daten:", e)
-
-def send_to_arduino(motors):
-    if USE_ARDUINO:
-        try:
-            data_string = f"a,{motors[0]},{motors[1]},{motors[2]},{motors[3]},{motors[4]},z\n"
-            if CONNECTION_TYPE == "serial":
-                arduino.write(data_string.encode())
-            elif CONNECTION_TYPE == "ethernet":
-                if URL_SEND:
-                    send_data_via_url([0] + motors + [0])
-                else:
-                    arduino.sendall(data_string.encode())
-            print(f"📡 Gesendet an Arduino: {data_string}")
-            if log_output:
-                log_output.see(tk.END)
-        except Exception as e:
-            print("⚠️ Fehler beim Senden der Daten an den Arduino")
-            if log_output:
-                log_output.see(tk.END)
-            handle_error(e)
-
 def drive_to_zero():
     if USE_ARDUINO and not SERVER_RUNNING:
         # Calculation for Cubemars
@@ -383,19 +355,6 @@ def drive_to_zero():
             messagebox.showinfo("Warnung", "Server läuft. Bevor die Grundposition angefahren werden kann, muss der Server gestoppt werden.")
     if log_output:
         log_output.see(tk.END)
-
-def get_local_ip():
-    return socket.gethostbyname(socket.gethostname())
-
-def ping_arduino():
-    response = subprocess.run(
-        ["ping", "-n", "1", IP_ARDUINO],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        creationflags=subprocess.CREATE_NO_WINDOW
-    )
-    print(f"🔗 Ping-Test zum Arduino: {response.returncode}")
-    return response.returncode == 0
 
 # --------------------------- GUI Update Funktionen ---------------------------
 def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des, v_des):
@@ -421,7 +380,7 @@ def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des, v
     PITCH_DATA.append(np.rad2deg(pitch))
     YAW_DATA.append(np.rad2deg(yaw))
 
-def update_plot(i):
+def update_plot(i=None):
     ax.clear()
     ax.plot(ROLL_DATA,  label="Roll",  color="r")
     ax.plot(PITCH_DATA, label="Pitch", color="g")
@@ -504,13 +463,33 @@ def update_angle_limit():
             log_output.insert(tk.END, "⚠️ Ungültiges Winkellimit. Bitte eine Zahl eingeben.\n")
             log_output.see(tk.END)
 
-# --------------------------------------------------
+def update_connection_settings():
+    try:
+        global SERIAL_PORT, BAUD_RATE, IP_ARDUINO, PORT_ARDUINO, ARDUINO_CONNECTION
+        ARDUINO_CONNECTION = False
+        if connection_type_var.get() == "serial":
+            SERIAL_PORT = serial_port_var.get()
+            BAUD_RATE = int(baud_rate_var.get())
+            if log_output:
+                log_output.insert(tk.END, f"🔄 Serial-Port auf {SERIAL_PORT} und Baud-Rate auf {BAUD_RATE} geändert.\n")
+                log_output.insert(tk.END, "⚠️ Verbindung neu herstellen: 'Mit Arduino verbinden' klicken!\n")
+                log_output.see(tk.END)
+        elif connection_type_var.get() == "ethernet":
+            IP_ARDUINO = ip_arduino_var.get()
+            PORT_ARDUINO = int(port_arduino_var.get())
+            if log_output:
+                log_output.insert(tk.END, f"🔄 IP auf {IP_ARDUINO} und Port auf {PORT_ARDUINO} geändert.\n")
+                log_output.insert(tk.END, "⚠️ Verbindung neu herstellen: 'Mit Arduino verbinden' klicken!\n")
+                log_output.see(tk.END)
+    except Exception as e:
+        handle_error(e)
 
 def clear_log():
     # löscht nur das aktive Modus-Log
     if log_output:
         log_output.clear_active()
 
+# ------------------------ Helper Functions --------------------------
 def stop_server():
     global SERVER_SOCKET, SERVER_RUNNING
     SERVER_RUNNING = False
@@ -526,6 +505,28 @@ def close_application():
         stop_server()
         root.quit()
         root.destroy()
+
+def handle_error(exception):
+    error_message = f"Fehler: {str(exception)}"
+    error_details = traceback.format_exc()
+    if log_output:
+        log_output.insert(tk.END, f"⚠️ {error_message}\n{error_details}\n")
+        log_output.see(tk.END)
+    messagebox.showerror("Fehler", f"{error_message}\n\nDetails:\n{error_details}")
+
+# ------------------------- Networking Functions -------------------------
+def get_local_ip():
+    return socket.gethostbyname(socket.gethostname())
+
+def ping_arduino():
+    response = subprocess.run(
+        ["ping", "-n", "1", IP_ARDUINO],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=subprocess.CREATE_NO_WINDOW
+    )
+    print(f"🔗 Ping-Test zum Arduino: {response.returncode}")
+    return response.returncode == 0
 
 def connect_to_arduino():
     global arduino, USE_ARDUINO, CONNECTION_TYPE, ARDUINO_CONNECTION, ARDUINO_ERROR
@@ -565,118 +566,35 @@ def connect_to_arduino():
     except Exception as e:
         handle_error(e)
 
-def update_connection_settings():
+def send_data_via_url(values):
+    url = f"http://{IP_ARDUINO}/update?data=" + ",".join(map(str, values))
     try:
-        global SERIAL_PORT, BAUD_RATE, IP_ARDUINO, PORT_ARDUINO, ARDUINO_CONNECTION
-        ARDUINO_CONNECTION = False
-        if connection_type_var.get() == "serial":
-            SERIAL_PORT = serial_port_var.get()
-            BAUD_RATE = int(baud_rate_var.get())
+        response = requests.get(url, timeout=5)
+        print("📡 Antwort vom Arduino:", response.text)
+    except requests.RequestException as e:
+        print("⚠️ Fehler beim Senden der Daten:", e)
+
+def send_to_arduino(motors):
+    if USE_ARDUINO:
+        try:
+            data_string = f"a,{motors[0]},{motors[1]},{motors[2]},{motors[3]},{motors[4]},z\n"
+            if CONNECTION_TYPE == "serial":
+                arduino.write(data_string.encode())
+            elif CONNECTION_TYPE == "ethernet":
+                if URL_SEND:
+                    send_data_via_url([0] + motors + [0])
+                else:
+                    arduino.sendall(data_string.encode())
+            print(f"📡 Gesendet an Arduino: {data_string}")
             if log_output:
-                log_output.insert(tk.END, f"🔄 Serial-Port auf {SERIAL_PORT} und Baud-Rate auf {BAUD_RATE} geändert.\n")
-                log_output.insert(tk.END, "⚠️ Verbindung neu herstellen: 'Mit Arduino verbinden' klicken!\n")
                 log_output.see(tk.END)
-        elif connection_type_var.get() == "ethernet":
-            IP_ARDUINO = ip_arduino_var.get()
-            PORT_ARDUINO = int(port_arduino_var.get())
+        except Exception as e:
+            print("⚠️ Fehler beim Senden der Daten an den Arduino")
             if log_output:
-                log_output.insert(tk.END, f"🔄 IP auf {IP_ARDUINO} und Port auf {PORT_ARDUINO} geändert.\n")
-                log_output.insert(tk.END, "⚠️ Verbindung neu herstellen: 'Mit Arduino verbinden' klicken!\n")
                 log_output.see(tk.END)
-    except Exception as e:
-        handle_error(e)
+            handle_error(e)
 
-def handle_error(exception):
-    error_message = f"Fehler: {str(exception)}"
-    error_details = traceback.format_exc()
-    if log_output:
-        log_output.insert(tk.END, f"⚠️ {error_message}\n{error_details}\n")
-        log_output.see(tk.END)
-    messagebox.showerror("Fehler", f"{error_message}\n\nDetails:\n{error_details}")
-
-def _clamp_bipolar_rad(x_rad: float, limit_deg: float) -> float:
-    """Begrenzt Winkel x (rad) auf ±limit_deg in rad."""
-    try:
-        lim = math.radians(max(0.0, float(limit_deg)))
-    except Exception:
-        lim = 0.0
-    return float(np.clip(x_rad, -lim, lim))
-
-def load_raw_imu_bin(path: Path) -> np.ndarray:
-    # ESP32: float32 little-endian, 6er-Gruppen: AccelX,Y,Z, GyroX,Y,Z (deg/s)
-    data = np.fromfile(path, dtype='<f4')
-    if data.size % 6 != 0:
-        raise RuntimeError(f"BIN-Länge nicht durch 6 teilbar ({data.size}).")
-    return data.reshape((-1, 6)).astype(np.float32, copy=False)
-
-def load_raw_imu_csv(path: Path) -> np.ndarray:
-    # Erwartet 6 Spalten in Reihenfolge wie oben; Kopf erlaubt
-    try:
-        arr = np.loadtxt(path, delimiter=',', dtype=np.float32, skiprows=1)
-    except Exception:
-        arr = np.loadtxt(path, delimiter=',', dtype=np.float32)
-    if arr.ndim == 1:
-        arr = arr.reshape(1, -1)
-    if arr.shape[1] != 6:
-        raise RuntimeError(f"CSV hat {arr.shape[1]} Spalten, erwartet 6.")
-    return arr
-
-def crop_by_time(raw6: np.ndarray, rate_hz: float, start_s: float, end_s: float) -> Tuple[np.ndarray, np.ndarray]:
-    n = raw6.shape[0]
-    t = np.arange(n, dtype=np.float32) / float(rate_hz)
-    start_s = max(0.0, float(start_s))
-    end_s = float(end_s) if end_s > 0 else t[-1]
-    if end_s <= start_s:
-        raise RuntimeError("end_s muss > start_s sein.")
-    i0 = int(np.floor(start_s * rate_hz))
-    i1 = int(np.ceil(end_s * rate_hz))
-    i0 = np.clip(i0, 0, n)
-    i1 = np.clip(i1, 0, n)
-    if i1 <= i0:
-        raise RuntimeError("Ausschnitt leer.")
-    return raw6[i0:i1], t[i0:i1] - t[i0]  # Zeit ab 0
-
-def compute_pry(raw6: np.ndarray, t: np.ndarray, alpha: float = 0.98, init_yaw_deg: float = 0.0) -> np.ndarray:
-    """
-    Complementary Filter:
-    - Gyro in deg/s, dt in s → Integration in deg
-    - Accel → Roll/Pitch aus Gravitation (keine Yaw-Stütze ohne Magnetometer)
-    """
-    ax, ay, az = raw6[:,0], raw6[:,1], raw6[:,2]
-    gx, gy, gz = raw6[:,3], raw6[:,4], raw6[:,5]  # deg/s
-
-    # dt
-    dt = np.diff(t, prepend=t[0])
-    dt[0] = dt[1] if dt.size > 1 else 1e-3
-
-    # Accel-Estimate (Rad → Deg)
-    eps = 1e-6
-    roll_acc  = np.degrees(np.arctan2(ay, np.sign(az)*np.maximum(np.abs(az), eps)))
-    pitch_acc = np.degrees(np.arctan2(-ax, np.sqrt(ay*ay + az*az) + eps))
-
-    # Integrationsspeicher
-    roll  = np.zeros_like(ax, dtype=np.float32)
-    pitch = np.zeros_like(ax, dtype=np.float32)
-    yaw   = np.zeros_like(ax, dtype=np.float32)
-    yaw[0] = float(init_yaw_deg)
-
-    # Initialisierung: ersten Messpunkt an Accel anlehnen
-    roll[0]  = roll_acc[0]
-    pitch[0] = pitch_acc[0]
-
-    for i in range(1, len(ax)):
-        # Pure Gyro-Integration (deg)
-        roll_gyro  = roll[i-1]  + gx[i] * dt[i]
-        pitch_gyro = pitch[i-1] + gy[i] * dt[i]
-        yaw[i]     = yaw[i-1]   + gz[i] * dt[i]  # driftet ohne Magnetometer
-
-        # Complementary: Gyro hochpass / Accel tiefpass
-        roll[i]  = alpha*roll_gyro  + (1.0-alpha)*roll_acc[i]
-        pitch[i] = alpha*pitch_gyro + (1.0-alpha)*pitch_acc[i]
-
-    return np.stack([roll, pitch, yaw], axis=1).astype(np.float32)
-
-# ===== VR-Cache-Player (global – unabhängig vom Handy-Server) =====
+# ------------------------- VR Video Playback Cache Tick ------------------------
 _vr_tick_ms = 16  # ~60 Hz GUI-Tick; Abtastung der Daten richtet sich nach 't'
 _vr_play_started_at = None  # monotonic() bei Start des Videos
 _vr_warn_arduino_once = False
@@ -780,6 +698,14 @@ def _vr_cache_player_tick():
     except Exception as e:
         handle_error(e)
 
+def _clamp_bipolar_rad(x_rad: float, limit_deg: float) -> float:
+    """Begrenzt Winkel x (rad) auf ±limit_deg in rad."""
+    try:
+        lim = math.radians(max(0.0, float(limit_deg)))
+    except Exception:
+        lim = 0.0
+    return float(np.clip(x_rad, -lim, lim))
+
 def start_vr_cache_player():
     """Startet einen wiederkehrenden Tk-After-Timer (einmal aufrufen nach App-Start)."""
     def _tick():
@@ -828,22 +754,6 @@ class MainMenuPage(tk.Frame):
         tk.Label(self, text="© Sommersemester 2025 – Forschung & Lehre", font=("Arial", 10)).pack(side="bottom", pady=10)
 
 # --------------------------- Editor Seite ---------------------------
-log_output_editor = None
-
-def _editor_log(msg: str):
-    """Nur in den Editor-Log schreiben."""
-    global log_output_editor
-    if log_output_editor is not None:
-        try:
-            log_output_editor.after(
-                0, lambda: (log_output_editor.insert("end", msg + "\n"),
-                            log_output_editor.see("end"))
-            )
-        except Exception:
-            print(msg)
-    else:
-        print(msg)
-
 class EditorPage(tk.Frame):
     def __init__(self, parent, go_home, **kwargs):
         super().__init__(parent, **kwargs)
@@ -945,8 +855,7 @@ class EditorPage(tk.Frame):
         scr.pack(side="right", fill="y")
         txt.configure(yscrollcommand=scr.set)
 
-        global log_output_editor
-        log_output_editor = txt
+        self.log_output = txt
 
         # ---------- Rechte Spalte ----------
         right = tk.Frame(body)
@@ -1003,7 +912,22 @@ class EditorPage(tk.Frame):
         self.conv_units.grid(row=2, column=0, sticky="w", pady=(0,6))
 
         # Start: verstecken
-        self.conv_container.grid_remove()     
+        self.conv_container.grid_remove()
+
+    def _editor_log(self, msg: str):
+        """Thread-safe write to the editor log Text widget (instance method)."""
+        try:
+            if getattr(self, "log_output", None) is not None:
+                try:
+                    self.log_output.after(
+                        0, lambda: (self.log_output.insert("end", msg + "\n"), self.log_output.see("end"))
+                    )
+                except Exception:
+                    print(msg)
+            else:
+                print(msg)
+        except Exception:
+            print(msg)  
 
     # ----- Callbacks -----
     def _pick_input(self):
@@ -1018,7 +942,7 @@ class EditorPage(tk.Frame):
         self.input_label.config(text=str(path))
         self.preview_offset_idx = 0
         self._refresh_preview()
-        _editor_log(f"📥 Eingabe: {path}")
+        self._editor_log(f"📥 Eingabe: {path}")
 
     def _pick_save_folder(self):
         d = filedialog.askdirectory(title="Zielordner wählen")
@@ -1026,7 +950,7 @@ class EditorPage(tk.Frame):
             return
         self.save_folder = Path(d)
         self.output_label.config(text=str(self.save_folder))
-        _editor_log(f"📁 Zielordner: {self.save_folder}")
+        self._editor_log(f"📁 Zielordner: {self.save_folder}")
 
     def _run_convert_only(self):
         """Lädt Rohdaten, schneidet/optional resampled und berechnet PRY – zeigt Konvertierungs-Tabelle und cached fürs Speichern."""
@@ -1044,7 +968,7 @@ class EditorPage(tk.Frame):
             raw6 = self._load_raw6(self.input_path)
 
             # 2) Clip nach time
-            raw6_c, t = crop_by_time(raw6, rate, start, end)
+            raw6_c, t = self._crop_by_time(raw6, rate, start, end)
 
             # 3) Optional: auf Zielfrequenz (wie im Export) – unabhängig vom Toggle:
             target = float(self.target_rate_var.get())
@@ -1054,10 +978,10 @@ class EditorPage(tk.Frame):
                 n = raw6_c.shape[0]
                 t = np.arange(n, dtype=np.float32) / float(target)
                 rate_eff = target
-                _editor_log(f"🔻 Konvertierung: {rate:.1f} Hz → {target:.1f} Hz")
+                self._editor_log(f"🔻 Konvertierung: {rate:.1f} Hz → {target:.1f} Hz")
 
             # 4) PRY berechnen
-            pry = compute_pry(raw6_c, t, alpha=0.98, init_yaw_deg=0.0)
+            pry = self._compute_pry(raw6_c, t, alpha=0.98, init_yaw_deg=0.0)
 
             # 5) Cache & UI zeigen
             self.conv_cache = {
@@ -1068,9 +992,9 @@ class EditorPage(tk.Frame):
             self.conv_container.grid()         # sichtbar machen
             self.preview_offset_idx = 0        # ab Anfang anzeigen
             self._refresh_preview()            # füllt auch Konv.-Tabelle synchron
-            _editor_log("✅ Konvertierung abgeschlossen (Vorschau aktualisiert).")
+            self._editor_log("✅ Konvertierung abgeschlossen (Vorschau aktualisiert).")
         except Exception as e:
-            _editor_log(f"❌ Konvertierung fehlgeschlagen: {e}")
+            self._editor_log(f"❌ Konvertierung fehlgeschlagen: {e}")
     
     def _save_converted(self):
         """Speichert das zuletzt konvertierte Ergebnis als .imu.npz (Pfad aus linkem Bereich)."""
@@ -1082,9 +1006,9 @@ class EditorPage(tk.Frame):
 
             # Achtung: PRY/Zeit/Rate stammen aus Konvertierung (inkl. evtl. Downsampling für Export)
             out = self._build_imu_npz()
-            _editor_log(f"💾 Gespeichert: {out}")
+            self._editor_log(f"💾 Gespeichert: {out}")
         except Exception as e:
-            _editor_log(f"❌ Speichern fehlgeschlagen: {e}")
+            self._editor_log(f"❌ Speichern fehlgeschlagen: {e}")
 
     def _build_imu_npz(self):
         """
@@ -1136,12 +1060,86 @@ class EditorPage(tk.Frame):
         return out_path
 
     # ----- Helpers -----
+    def _load_raw_imu_bin(self, path: Path) -> np.ndarray:
+        # ESP32: float32 little-endian, 6er-Gruppen: AccelX,Y,Z, GyroX,Y,Z (deg/s)
+        data = np.fromfile(path, dtype='<f4')
+        if data.size % 6 != 0:
+            raise RuntimeError(f"BIN-Länge nicht durch 6 teilbar ({data.size}).")
+        return data.reshape((-1, 6)).astype(np.float32, copy=False)
+
+    def _load_raw_imu_csv(self, path: Path) -> np.ndarray:
+        # Erwartet 6 Spalten in Reihenfolge wie oben; Kopf erlaubt
+        try:
+            arr = np.loadtxt(path, delimiter=',', dtype=np.float32, skiprows=1)
+        except Exception:
+            arr = np.loadtxt(path, delimiter=',', dtype=np.float32)
+        if arr.ndim == 1:
+            arr = arr.reshape(1, -1)
+        if arr.shape[1] != 6:
+            raise RuntimeError(f"CSV hat {arr.shape[1]} Spalten, erwartet 6.")
+        return arr
+
+    def _crop_by_time(self, raw6: np.ndarray, rate_hz: float, start_s: float, end_s: float) -> Tuple[np.ndarray, np.ndarray]:
+        n = raw6.shape[0]
+        t = np.arange(n, dtype=np.float32) / float(rate_hz)
+        start_s = max(0.0, float(start_s))
+        end_s = float(end_s) if end_s > 0 else t[-1]
+        if end_s <= start_s:
+            raise RuntimeError("end_s muss > start_s sein.")
+        i0 = int(np.floor(start_s * rate_hz))
+        i1 = int(np.ceil(end_s * rate_hz))
+        i0 = np.clip(i0, 0, n)
+        i1 = np.clip(i1, 0, n)
+        if i1 <= i0:
+            raise RuntimeError("Ausschnitt leer.")
+        return raw6[i0:i1], t[i0:i1] - t[i0]  # Zeit ab 0
+
+    def _compute_pry(self, raw6: np.ndarray, t: np.ndarray, alpha: float = 0.98, init_yaw_deg: float = 0.0) -> np.ndarray:
+        """
+        Complementary Filter:
+        - Gyro in deg/s, dt in s → Integration in deg
+        - Accel → Roll/Pitch aus Gravitation (keine Yaw-Stütze ohne Magnetometer)
+        """
+        ax, ay, az = raw6[:,0], raw6[:,1], raw6[:,2]
+        gx, gy, gz = raw6[:,3], raw6[:,4], raw6[:,5]  # deg/s
+
+        # dt
+        dt = np.diff(t, prepend=t[0])
+        dt[0] = dt[1] if dt.size > 1 else 1e-3
+
+        # Accel-Estimate (Rad → Deg)
+        eps = 1e-6
+        roll_acc  = np.degrees(np.arctan2(ay, np.sign(az)*np.maximum(np.abs(az), eps)))
+        pitch_acc = np.degrees(np.arctan2(-ax, np.sqrt(ay*ay + az*az) + eps))
+
+        # Integrationsspeicher
+        roll  = np.zeros_like(ax, dtype=np.float32)
+        pitch = np.zeros_like(ax, dtype=np.float32)
+        yaw   = np.zeros_like(ax, dtype=np.float32)
+        yaw[0] = float(init_yaw_deg)
+
+        # Initialisierung: ersten Messpunkt an Accel anlehnen
+        roll[0]  = roll_acc[0]
+        pitch[0] = pitch_acc[0]
+
+        for i in range(1, len(ax)):
+            # Pure Gyro-Integration (deg)
+            roll_gyro  = roll[i-1]  + gx[i] * dt[i]
+            pitch_gyro = pitch[i-1] + gy[i] * dt[i]
+            yaw[i]     = yaw[i-1]   + gz[i] * dt[i]  # driftet ohne Magnetometer
+
+            # Complementary: Gyro hochpass / Accel tiefpass
+            roll[i]  = alpha*roll_gyro  + (1.0-alpha)*roll_acc[i]
+            pitch[i] = alpha*pitch_gyro + (1.0-alpha)*pitch_acc[i]
+
+        return np.stack([roll, pitch, yaw], axis=1).astype(np.float32)
+
     def _load_raw6(self, path: Path) -> np.ndarray:
         ext = path.suffix.lower()
         if ext == ".bin":
-            return load_raw_imu_bin(path)
+            return self._load_raw_imu_bin(path)
         elif ext == ".csv":
-            return load_raw_imu_csv(path)
+            return self._load_raw_imu_csv(path)
         else:
             raise RuntimeError("Nur BIN/CSV als Rohformat unterstützt.")
 
@@ -1194,7 +1192,7 @@ class EditorPage(tk.Frame):
             self._refresh_conv_preview(arr_for_preview=arr, rate_eff=rate_eff)
         except Exception as e:
             self._fill_preview([])
-            _editor_log(f"❌ Vorschau fehlgeschlagen: {e}")
+            self._editor_log(f"❌ Vorschau fehlgeschlagen: {e}")
 
     def _preview_clip(self):
         """Vorschau auf Bereich [Start..Ende] (Roh-Samples) begrenzen; Downsample-Toggle wirkt danach darauf."""
@@ -1220,16 +1218,16 @@ class EditorPage(tk.Frame):
             self.preview_clip_range = (i0, i1)
             self.preview_offset_idx = 0  # innerhalb des gecllippten/evtl. resampleten Bereichs von vorne zeigen
             self._refresh_preview()
-            _editor_log(f"✂️ Clip-Vorschau: Samples {i0}..{i1-1} (~{(i1-i0)/max(rate,1e-6):.3f}s)")
+            self._editor_log(f"✂️ Clip-Vorschau: Samples {i0}..{i1-1} (~{(i1-i0)/max(rate,1e-6):.3f}s)")
         except Exception as e:
-            _editor_log(f"❌ Clip fehlgeschlagen: {e}")
+            self._editor_log(f"❌ Clip fehlgeschlagen: {e}")
 
     def _preview_reset(self):
         """Clip zurücksetzen, Vorschau ab 0 (Rohdaten)."""
         self.preview_clip_range = None
         self.preview_offset_idx = 0
         self._refresh_preview()
-        _editor_log("🔄 Vorschau zurückgesetzt (Clip aus, ab 0).")
+        self._editor_log("🔄 Vorschau zurückgesetzt (Clip aus, ab 0).")
 
     def _resample_linear_uniform(self, arr6: np.ndarray, rate_hz: float, target_hz: float) -> np.ndarray:
         """
@@ -1282,9 +1280,9 @@ class EditorPage(tk.Frame):
             for k, r in enumerate(sub):
                 rows.append((f"{k:d}",) + tuple(f"{v: .3f}" for v in r.tolist()[:6]))
             self._fill_preview(rows)
-            _editor_log(f"🔻 Vorschau resampled: {rate:.1f} Hz → {target:.1f} Hz (Anzeige: {len(sub)} Zeilen)")
+            self._editor_log(f"🔻 Vorschau resampled: {rate:.1f} Hz → {target:.1f} Hz (Anzeige: {len(sub)} Zeilen)")
         except Exception as e:
-            _editor_log(f"❌ Vorschau-Resampling fehlgeschlagen: {e}")
+            self._editor_log(f"❌ Vorschau-Resampling fehlgeschlagen: {e}")
     
     def _apply_ds_button_style(self):
         """Färbt den Toggle-Button (An = dunkelgrau/weiß, Aus = Standard)."""
@@ -1334,7 +1332,7 @@ class EditorPage(tk.Frame):
             t_local = np.arange(sub6.shape[0], dtype=np.float32) / max(rate_eff, 1e-6)
 
             # PRY berechnen (deg)
-            pry = compute_pry(sub6, t_local, alpha=0.98, init_yaw_deg=0.0)
+            pry = self._compute_pry(sub6, t_local, alpha=0.98, init_yaw_deg=0.0)
             rows = []
             for k, rpy in enumerate(pry, start=i0):
                 # rpy sind bereits in Grad
@@ -1342,7 +1340,7 @@ class EditorPage(tk.Frame):
             self._fill_conv_preview(rows)
         except Exception as e:
             self._fill_conv_preview([])
-            _editor_log(f"❌ Konvertierungs-Vorschau fehlgeschlagen: {e}")
+            self._editor_log(f"❌ Konvertierungs-Vorschau fehlgeschlagen: {e}")
 
 # --------------------------- Konfigurationsseite ---------------------------
 class ConfigPage(tk.Frame):
