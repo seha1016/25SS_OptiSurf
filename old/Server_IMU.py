@@ -6,7 +6,7 @@ import numpy as np
 
 # Definiere die IP-Adresse und den Port, auf dem der Server lauschen soll
 HOST = '0.0.0.0'
-PORT = 12345
+PORT = 10000
 
 print("Der Port lautet: ", PORT)
 IP = socket.gethostbyname(socket.gethostname())
@@ -28,23 +28,13 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
     # Empfange und verarbeite die Daten
     with client_socket:
         while True:
-            #Empfange Daten vim CLient
-            json_data = client_socket.recv(1024).decode('utf-8')
+            # Empfange Daten vom Client
+            data_string = client_socket.recv(1024).decode('utf-8')
 
             # Überprüfe, ob die Verbindung geschlossen wurde
-            if not json_data:
+            if not data_string:
                 break
 
-            # Lade die empfangenene JSON-Daten
-            try:
-                imu_data = json.loads(json_data)
-
-                # Gib die empfangenen IMU-Daten auf der Konsole aus
-                print("Empfangene IMU-Daten:")
-
-                for key, value in imu_data.items():
-                    print(f"{key}: {value}")
-
-            except json.JSONDecodeError:
-                print("Fehler beim Dekodieren der JSON-Daten")
+            # Gib den empfangenen data_string auf der Konsole aus
+            print(f"Empfangener data_string: {data_string}")
 
