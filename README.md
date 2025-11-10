@@ -13,7 +13,7 @@ This README explains the main pages of the GUI, how to run the application and s
 ## Quick start
 1. Install dependencies (example):
    - `pip install numpy matplotlib pillow requests pyserial` or `pip install requirements.txt`
-2. Navigate to Server folder:
+2. Navigate to central server folder:
     - `cd .\IMU_Server\` (Windows)
 3. Run the GUI:
    - `python Surfboard_GUI_V2.py`
@@ -25,7 +25,7 @@ This README explains the main pages of the GUI, how to run the application and s
 - `images/` — illustrative images referenced by configuration
 - `config_handler.py` — functions for configuration
 - `log_proxy.py` — multi log proxy to log VR Mode and Handy Mode thread safe
-- `python_rest_api.py` — FastAPI to connect Unity (VR) with Python
+- `python_rest_api.py` — REST API to connect Unity (VR) with Python
 
 ## GUI-Pages
 
