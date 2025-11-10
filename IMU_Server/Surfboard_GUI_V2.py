@@ -648,7 +648,6 @@ def _set_unity_selection(basename: str):
             unity_selected_label_var.set(basename)
 
 # --------------------------- Multipage-Gerüst ---------------------------
-
 class MainMenuPage(tk.Frame):
     def __init__(self, master, go_to):
         super().__init__(master)
@@ -1881,7 +1880,6 @@ class HandyModePage(tk.Frame):
             handle_error(e)    
 
 # --------------------------- App-Hülle ---------------------------
-
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -1957,9 +1955,9 @@ class App(tk.Tk):
         go_to("menu")
 
         # Status-LED Ticker starten
-        self.update_status_led()
+        self._update_status_led()
     
-    def update_status_led(self):
+    def _update_status_led(self):
         try:
             global ARDUINO_CONNECTION, ARDUINO_ERROR
             if status_led_canvas:
@@ -1972,7 +1970,7 @@ class App(tk.Tk):
                         else:
                             status_led_canvas.config(bg="red")
                             ARDUINO_ERROR = True
-            self.after(1000, self.update_status_led)
+            self.after(1000, self._update_status_led)
         except Exception as e:
             handle_error(e)
 
