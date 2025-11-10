@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Tuple
 from PIL import Image, ImageTk  # Pillow optional
 
-from python_rest_api import start_rest_api_in_thread, set_hooks, is_unity_playing, get_latest_ready_data_for_current_selection
+from python_rest_api import start_rest_api_in_thread, set_hooks, is_unity_playing, get_latest_ready_data_for_current_selection, is_unity_playing, clear_all_jobs
 from config_handler import load_config, save_config, apply_config_to_globals
 
 matplotlib.use("TkAgg")
@@ -365,9 +365,6 @@ def send_to_arduino(motors):
                 log_output.see(tk.END)
             handle_error(e)
 
-def get_local_ip():
-    return socket.gethostbyname(socket.gethostname())
-
 def drive_to_zero():
     if USE_ARDUINO and not SERVER_RUNNING:
         # Calculation for Cubemars
@@ -387,6 +384,9 @@ def drive_to_zero():
     if log_output:
         log_output.see(tk.END)
 
+def get_local_ip():
+    return socket.gethostbyname(socket.gethostname())
+
 def ping_arduino():
     response = subprocess.run(
         ["ping", "-n", "1", IP_ARDUINO],
@@ -397,91 +397,7 @@ def ping_arduino():
     print(f"🔗 Ping-Test zum Arduino: {response.returncode}")
     return response.returncode == 0
 
-def start_server():
-    global SERVER_SOCKET, SERVER_RUNNING, USE_ARDUINO, ARDUINO_ERROR, ARDUINO_CONNECTION
-    try:
-        if SERVER_RUNNING:
-            messagebox.showwarning("Warnung", f"Der Server läuft bereits auf {get_local_ip()}:{PORT}.")
-            return
-
-        if not USE_ARDUINO:
-            if not messagebox.askokcancel("Warnung", "Noch keine Verbindung zum Arduino. Möchten Sie trotzdem fortfahren?"):
-                return
-        elif CONNECTION_TYPE == "ethernet":
-            if not ping_arduino():
-                USE_ARDUINO = False
-                ARDUINO_ERROR = True
-                if not messagebox.askokcancel("Warnung", "Ping-Test zum Arduino fehlgeschlagen. Möchten Sie trotzdem fortfahren?"):
-                    return
-                else:
-                    if log_output:
-                        log_output.insert_handy(tk.END, "⚠️ Ping-Test zum Arduino fehlgeschlagen. Fortfahren ohne Arduino-Verbindung.\n")
-                        log_output.see(tk.END)
-            else:
-                USE_ARDUINO = True
-                ARDUINO_ERROR = False
-                messagebox.showinfo("Info", "Ping-Test zum Arduino erfolgreich. Server wird gestartet.")
-
-        SERVER_RUNNING = True
-
-        SERVER_SOCKET = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        SERVER_SOCKET.bind((HOST, PORT))
-        SERVER_SOCKET.listen()
-
-        if log_output:
-            log_output.insert_handy(tk.END, f"✅ Server gestartet auf {get_local_ip()}:{PORT}\n")
-            log_output.see(tk.END)
-
-        def listen_for_clients():
-            while SERVER_RUNNING:
-                try:
-                    client_socket, client_address = SERVER_SOCKET.accept()
-                    if log_output:
-                        log_output.insert_handy(tk.END, f"✅ Verbunden mit {client_address}\n")
-                        log_output.see(tk.END)
-                    thread = threading.Thread(target=handle_client, args=(client_socket,))
-                    thread.start()
-                except OSError:
-                    break
-
-        def handle_client(client_socket):
-            with client_socket:
-                while SERVER_RUNNING:
-                    try:
-                        json_data = client_socket.recv(1024).decode("utf-8")
-                        if not json_data:
-                            break
-                        roll_f, pitch_f, yaw_f = process_imu_data(json_data)
-                        calculate_actuator_positions(roll_f, pitch_f, yaw_f)
-
-                        if USE_ARDUINO and ARDUINO_ERROR:
-                            if log_output:
-                                log_output.insert_handy(tk.END, "⚠️ Fehler bei der Verbindung zum Arduino. Bitte erneut verbinden.\n")
-                                log_output.see(tk.END)
-                            ARDUINO_CONNECTION = False
-                            break
-                    except ConnectionResetError:
-                        break
-
-            if log_output:
-                log_output.insert_handy(tk.END, "🔌 Verbindung zum Client getrennt.\n")
-                log_output.see(tk.END)
-
-        thread = threading.Thread(target=listen_for_clients, daemon=True)
-        thread.start()
-    except Exception as e:
-        handle_error(e)
-
-def stop_server():
-    global SERVER_SOCKET, SERVER_RUNNING
-    SERVER_RUNNING = False
-    if SERVER_SOCKET:
-        SERVER_SOCKET.close()
-        SERVER_SOCKET = None
-    if log_output:
-        log_output.insert_handy(tk.END, "🚫 Server gestoppt.\n")
-        log_output.see(tk.END)
-
+# --------------------------- GUI Update Funktionen ---------------------------
 def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des, v_des):
     global TIMESTAMP
     if imu_text:
@@ -593,6 +509,16 @@ def clear_log():
     if log_output:
         log_output.clear_active()
 
+def stop_server():
+    global SERVER_SOCKET, SERVER_RUNNING
+    SERVER_RUNNING = False
+    if SERVER_SOCKET:
+        SERVER_SOCKET.close()
+        SERVER_SOCKET = None
+    if log_output:
+        log_output.insert_handy(tk.END, "🚫 Server gestoppt.\n")
+        log_output.see(tk.END)
+
 def close_application():
     if messagebox.askokcancel("Programm beenden", "Möchten Sie das Programm wirklich beenden?"):
         stop_server()
@@ -673,32 +599,6 @@ def _clamp_bipolar_rad(x_rad: float, limit_deg: float) -> float:
     except Exception:
         lim = 0.0
     return float(np.clip(x_rad, -lim, lim))
-
-def list_imu_files():
-    try:
-        file_listbox.delete(0, tk.END)
-        if not os.path.isdir(IMU_DATA_FOLDER):
-            return
-        for fname in sorted(os.listdir(IMU_DATA_FOLDER)):
-            fpath = os.path.join(IMU_DATA_FOLDER, fname)
-            if os.path.isfile(fpath) and fname.lower().endswith(".imu.npz"):
-                file_listbox.insert(tk.END, fname)
-    except Exception as e:
-        handle_error(e)
-
-def choose_imu_folder():
-    global IMU_DATA_FOLDER
-    try:
-        folder = filedialog.askdirectory(initialdir=IMU_DATA_FOLDER or os.getcwd(), title="Ordner mit IMU-Daten wählen")
-        if folder:
-            IMU_DATA_FOLDER = folder
-            imu_folder_label.config(text=IMU_DATA_FOLDER)
-            list_imu_files()
-            if log_output:
-                log_output.insert(tk.END, f"🔄 IMU-Ordner geändert: {IMU_DATA_FOLDER}\n")
-                log_output.see(tk.END)
-    except Exception as e:
-        handle_error(e)
 
 def load_raw_imu_bin(path: Path) -> np.ndarray:
     # ESP32: float32 little-endian, 6er-Gruppen: AccelX,Y,Z, GyroX,Y,Z (deg/s)
@@ -1666,7 +1566,7 @@ class VRModePage(tk.Frame):
         tk.Label(control_frame_1, text="IMU-Daten", font=("Arial", 16)).pack(pady=5)
         imu_folder_label = tk.Label(control_frame_1, text=IMU_DATA_FOLDER, font=("Arial", 10), wraplength=220, justify="left")
         imu_folder_label.pack(pady=2)
-        tk.Button(control_frame_1, text="Ordner wählen", command=choose_imu_folder).pack(pady=2)
+        tk.Button(control_frame_1, text="Ordner wählen", command=self._choose_imu_folder).pack(pady=2)
 
         listbox_frame = tk.Frame(control_frame_1)
         listbox_frame.pack(fill="both", expand=False, pady=4)
@@ -1675,8 +1575,7 @@ class VRModePage(tk.Frame):
         file_scroll = tk.Scrollbar(listbox_frame, orient="vertical", command=file_listbox.yview)
         file_scroll.pack(side="right", fill="y")
         file_listbox.config(yscrollcommand=file_scroll.set)
-
-        list_imu_files()
+        self._list_imu_files()
 
         self.unity_sel_var = tk.StringVar(value="(Noch keine Auswahl von Unity)")
         tk.Label(control_frame_1, text="Ausgewählt (Unity):", font=("Arial", 10, "bold")).pack(pady=(6,0))
@@ -1779,10 +1678,35 @@ class VRModePage(tk.Frame):
         # Animation starten
         ani_vr = FuncAnimation(fig_local, update_plot_vr, interval=500)
 
+    def _list_imu_files(self):
+        try:
+            file_listbox.delete(0, tk.END)
+            if not os.path.isdir(IMU_DATA_FOLDER):
+                return
+            for fname in sorted(os.listdir(IMU_DATA_FOLDER)):
+                fpath = os.path.join(IMU_DATA_FOLDER, fname)
+                if os.path.isfile(fpath) and fname.lower().endswith(".imu.npz"):
+                    file_listbox.insert(tk.END, fname)
+        except Exception as e:
+            handle_error(e)
+
+    def _choose_imu_folder(self):
+        global IMU_DATA_FOLDER
+        try:
+            folder = filedialog.askdirectory(initialdir=IMU_DATA_FOLDER or os.getcwd(), title="Ordner mit IMU-Daten wählen")
+            if folder:
+                IMU_DATA_FOLDER = folder
+                imu_folder_label.config(text=IMU_DATA_FOLDER)
+                self._list_imu_files()
+                if log_output:
+                    log_output.insert(tk.END, f"🔄 IMU-Ordner geändert: {IMU_DATA_FOLDER}\n")
+                    log_output.see(tk.END)
+        except Exception as e:
+            handle_error(e)
+
     def _vr_reset(self):
         try:
             # 1) Unity-Playback prüfen
-            from python_rest_api import is_unity_playing, clear_all_jobs
             if is_unity_playing():
                 log_output.insert_vr("end", "⛔ Reset nicht möglich: Unity spielt gerade ab.\n")
                 log_output.see("end")
@@ -1919,7 +1843,7 @@ class HandyModePage(tk.Frame):
         tk.Button(control_frame_2, text="Winkellimit aktualisieren", command=update_angle_limit).pack(pady=2)
 
         ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
-        tk.Button(control_frame_2, text="Server starten", command=start_server).pack(pady=2)
+        tk.Button(control_frame_2, text="Server starten", command=self._start_server).pack(pady=2)
         tk.Button(control_frame_2, text="Server stoppen", command=stop_server).pack(pady=2)
         tk.Button(control_frame_2, text="Log leeren", command=clear_log).pack(pady=2)
         tk.Button(control_frame_2, text="Beenden", bg="red", fg="white", command=close_application).pack(pady=2)
@@ -1969,6 +1893,81 @@ class HandyModePage(tk.Frame):
 
         # Animation starten
         ani = FuncAnimation(fig_local, update_plot, interval=500)
+
+    def _start_server(self):
+        global SERVER_SOCKET, SERVER_RUNNING, USE_ARDUINO, ARDUINO_ERROR, ARDUINO_CONNECTION
+        try:
+            if SERVER_RUNNING:
+                messagebox.showwarning("Warnung", f"Der Server läuft bereits auf {get_local_ip()}:{PORT}.")
+                return
+
+            if not USE_ARDUINO:
+                if not messagebox.askokcancel("Warnung", "Noch keine Verbindung zum Arduino. Möchten Sie trotzdem fortfahren?"):
+                    return
+            elif CONNECTION_TYPE == "ethernet":
+                if not ping_arduino():
+                    USE_ARDUINO = False
+                    ARDUINO_ERROR = True
+                    if not messagebox.askokcancel("Warnung", "Ping-Test zum Arduino fehlgeschlagen. Möchten Sie trotzdem fortfahren?"):
+                        return
+                    else:
+                        if log_output:
+                            log_output.insert_handy(tk.END, "⚠️ Ping-Test zum Arduino fehlgeschlagen. Fortfahren ohne Arduino-Verbindung.\n")
+                            log_output.see(tk.END)
+                else:
+                    USE_ARDUINO = True
+                    ARDUINO_ERROR = False
+                    messagebox.showinfo("Info", "Ping-Test zum Arduino erfolgreich. Server wird gestartet.")
+
+            SERVER_RUNNING = True
+
+            SERVER_SOCKET = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            SERVER_SOCKET.bind((HOST, PORT))
+            SERVER_SOCKET.listen()
+
+            if log_output:
+                log_output.insert_handy(tk.END, f"✅ Server gestartet auf {get_local_ip()}:{PORT}\n")
+                log_output.see(tk.END)
+
+            def listen_for_clients():
+                while SERVER_RUNNING:
+                    try:
+                        client_socket, client_address = SERVER_SOCKET.accept()
+                        if log_output:
+                            log_output.insert_handy(tk.END, f"✅ Verbunden mit {client_address}\n")
+                            log_output.see(tk.END)
+                        thread = threading.Thread(target=handle_client, args=(client_socket,))
+                        thread.start()
+                    except OSError:
+                        break
+
+            def handle_client(client_socket):
+                with client_socket:
+                    while SERVER_RUNNING:
+                        try:
+                            json_data = client_socket.recv(1024).decode("utf-8")
+                            if not json_data:
+                                break
+                            roll_f, pitch_f, yaw_f = process_imu_data(json_data)
+                            calculate_actuator_positions(roll_f, pitch_f, yaw_f)
+
+                            if USE_ARDUINO and ARDUINO_ERROR:
+                                if log_output:
+                                    log_output.insert_handy(tk.END, "⚠️ Fehler bei der Verbindung zum Arduino. Bitte erneut verbinden.\n")
+                                    log_output.see(tk.END)
+                                ARDUINO_CONNECTION = False
+                                break
+                        except ConnectionResetError:
+                            break
+
+                if log_output:
+                    log_output.insert_handy(tk.END, "🔌 Verbindung zum Client getrennt.\n")
+                    log_output.see(tk.END)
+
+            thread = threading.Thread(target=listen_for_clients, daemon=True)
+            thread.start()
+        except Exception as e:
+            handle_error(e)    
 
 # --------------------------- App-Hülle ---------------------------
 
