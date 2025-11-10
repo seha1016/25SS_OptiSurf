@@ -22,7 +22,9 @@ import os
 from pathlib import Path
 from typing import Tuple
 from PIL import Image, ImageTk  # Pillow optional
+
 from python_rest_api import start_rest_api_in_thread, set_hooks, is_unity_playing, get_latest_ready_data_for_current_selection
+from config_handler import load_config, save_config, apply_config_to_globals
 
 matplotlib.use("TkAgg")
 
@@ -87,38 +89,6 @@ DEFAULT_CONFIG = {
     "L_init": 533.0,
     "image_file": "images/geometric_sketch.png"
 }
-
-# --------------------------- Config-Handling ---------------------------
-def load_config() -> dict:
-    """Liest config.json oder legt sie mit Defaults an."""
-    cfg = DEFAULT_CONFIG.copy()
-    try:
-        if CONFIG_PATH.exists():
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                on_disk = json.load(f)
-            cfg.update({k: on_disk.get(k, v) for k, v in DEFAULT_CONFIG.items()})
-        else:
-            CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, indent=2)
-    except Exception as e:
-        print(f"[Config] Warnung, verwende Defaults: {e}")
-    return cfg
-
-def save_config(cfg: dict):
-    try:
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2)
-    except Exception as e:
-        messagebox.showerror("Fehler", f"Konfiguration konnte nicht gespeichert werden:\n{e}")
-
-def apply_config_to_globals(cfg: dict):
-    """Schreibt Konfigwerte in die globalen Variablen, die in der Kinematik verwendet werden."""
-    global MpMa, MaA, MpP, L_init
-    MpMa  = float(cfg.get("MpMa",  DEFAULT_CONFIG["MpMa"]))
-    MaA   = float(cfg.get("MaA",   DEFAULT_CONFIG["MaA"]))
-    MpP   = float(cfg.get("MpP",   DEFAULT_CONFIG["MpP"]))
-    L_init= float(cfg.get("L_init",DEFAULT_CONFIG["L_init"]))
 
 # --------------------------- Log-Proxy für GUI ---------------------------
 class _GuiMultiLogProxy:
@@ -1002,16 +972,6 @@ class MainMenuPage(tk.Frame):
 
         tk.Label(self, text="© Sommersemester 2025 – Forschung & Lehre", font=("Arial", 10)).pack(side="bottom", pady=10)
 
-class PlaceholderPage(tk.Frame):
-    def __init__(self, master, title, go_home):
-        super().__init__(master)
-        self.configure(padx=20, pady=20)
-        tk.Label(self, text=title, font=("Arial", 22, "bold")).pack(pady=10)
-        tk.Label(self, text="Diese Ansicht ist noch leer.",
-                 font=("Arial", 12)).pack(pady=10)
-        ttk.Separator(self, orient="horizontal").pack(fill="x", pady=10)
-        tk.Button(self, text="Zurück zum Hauptmenü", command=go_home).pack(pady=10)
-
 # --------------------------- Editor Seite ---------------------------
 log_output_editor = None
 
@@ -1514,7 +1474,7 @@ class ConfigPage(tk.Frame):
         left.grid(row=0, column=0, sticky="nsew", padx=(0,8))
 
         # Werte laden
-        self.cfg = load_config()
+        self.cfg = load_config(DEFAULT_CONFIG, CONFIG_PATH)
 
         # Tk-Variablen
         self.var_MpMa  = tk.DoubleVar(value=self.cfg.get("MpMa",  DEFAULT_CONFIG["MpMa"]))
@@ -1565,7 +1525,7 @@ class ConfigPage(tk.Frame):
                     return
 
                 # Persistieren
-                save_config(new_cfg)
+                save_config(new_cfg, CONFIG_PATH)
 
                 # Hinweis
                 messagebox.showinfo(
@@ -2109,8 +2069,9 @@ class App(tk.Tk):
 # --------------------------- Start ---------------------------
 if __name__ == "__main__":
     # Konfig laden und in Globals anwenden
-    _cfg = load_config()
-    apply_config_to_globals(_cfg)
+    _cfg = load_config(DEFAULT_CONFIG, CONFIG_PATH)
+    MpMa, MaA, MpP, L_init = apply_config_to_globals(_cfg, DEFAULT_CONFIG)
+
     root = App()
     try:
         set_hooks(
