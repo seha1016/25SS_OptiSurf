@@ -23,7 +23,9 @@ This README explains the main pages of the GUI, how to run the application and s
 - `Surfboard_GUI_V2.py` — main GUI and logic
 - `config/` — JSON configuration files (created at runtime)
 - `images/` — illustrative images referenced by configuration
-- `README.md` — this file
+- `config_handler.py` — functions for configuration
+- `log_proxy.py` — multi log proxy to log VR Mode and Handy Mode thread safe
+- `python_rest_api.py` — FastAPI to connect Unity (VR) with Python
 
 ## GUI-Pages
 
