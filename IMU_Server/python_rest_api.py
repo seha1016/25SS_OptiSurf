@@ -21,13 +21,17 @@ _set_unity_selection_hook: Callable[[str], None] = lambda basename: None
 
 def set_hooks(log_func: Callable[[str], None],
               get_folder_func: Callable[[], Optional[str]],
-              set_unity_selection_func: Callable[[str], None]):
+              set_unity_selection_func: Callable[[str], None]):    
+    """Setzt die Hook-Funktionen für Logging, Ordnerabfrage und Unity-Auswahl."""
+    
     global _log_hook, _get_folder_hook, _set_unity_selection_hook
     _log_hook = log_func or (lambda msg: None)
     _get_folder_hook = get_folder_func or (lambda: None)
     _set_unity_selection_hook = set_unity_selection_func or (lambda basename: None)
 
 def _log(msg: str):
+    """Interner Logging-Helfer."""
+
     _log_hook(msg)
     print(msg)
 
@@ -38,7 +42,7 @@ _name2job: Dict[str, str] = {}      # basename -> job_id
 # aktuell ausgewähltes Video (normalisiert, ohne Suffixe)
 _current_selection_norm = None
 
-def _norm_stem(name: str) -> str:
+def _norm_stem(name: str) -> str:    
     return Path(name).stem.casefold()
 
 def _basename_for_match(f: Path) -> str:
@@ -52,10 +56,14 @@ def _basename_for_match(f: Path) -> str:
     return f.stem.casefold()
 
 def _imu_folder() -> Optional[Path]:
+    """Gibt den IMU-Ordner-Pfad zurück, oder None wenn ungültig."""
+
     f = _get_folder_hook()
     return Path(f) if f and os.path.isdir(f) else None
 
 def _find_matching_file(basename: str) -> Optional[Path]:
+    """Findet eine Datei im IMU-Ordner, die zum Basisnamen passt."""
+    
     folder = _imu_folder()
     if not folder:
         return None
@@ -67,22 +75,22 @@ def _find_matching_file(basename: str) -> Optional[Path]:
     return None
 
 def _load_numpy(path: Path):
+    """Lädt IMU-Daten aus einer NPZ-Datei im Standardformat."""
+
     # Akzeptiere nur das Standardformat
     if path.suffix.lower() not in (".npz",) or not path.name.endswith(".imu.npz"):
         raise RuntimeError("Datei nicht kompatibel. Erstellen mit Editor notwendig!")
 
     try:
-        # Alles NÖTIGE INSIDE 'with' lesen – danach ist die NPZ zu!
         with np.load(path, allow_pickle=False) as z:
             if "data" not in z or "meta" not in z:
                 raise RuntimeError("Fehlende Arrays in NPZ (data/meta).")
             data = z["data"]
 
-            # --- Meta als String sauber extrahieren ---
             meta_arr = z["meta"]
             if isinstance(meta_arr, np.ndarray):
                 if meta_arr.shape == ():
-                    meta_str = str(meta_arr.item())  # 0-d Array → Python-String
+                    meta_str = str(meta_arr.item())
                 elif meta_arr.ndim == 1 and meta_arr.size == 1:
                     meta_str = str(meta_arr[0])
                 else:
@@ -93,21 +101,20 @@ def _load_numpy(path: Path):
     except Exception as e:
         raise RuntimeError(f"NPZ-Load fehlgeschlagen: {e}")
 
-    # --- Validierung außerhalb des 'with' (wir haben ja Strings/Arrays im RAM) ---
+    # Validierung
     if data.ndim != 2 or data.shape[1] != 11:
         raise RuntimeError("Falsche Datenform. Erwartet (N,11).")
 
-    # meta als JSON prüfen (robust gegen Altbestände)
+    # meta als JSON prüfen
     try:
         try:
-            meta = json.loads(meta_str)  # bevorzugt: echtes JSON (json.dumps)
+            meta = json.loads(meta_str)
         except json.JSONDecodeError:
             # Fallback: falls früher mal ein Python-Dict-String gespeichert wurde
             meta_py = ast.literal_eval(meta_str)
             if not isinstance(meta_py, dict):
                 raise RuntimeError("Metadaten sind kein Dict.")
             meta = meta_py
-
         if "rate_hz" not in meta:
             raise RuntimeError("Metadaten unvollständig (rate_hz fehlt).")
     except Exception as e:
@@ -116,6 +123,10 @@ def _load_numpy(path: Path):
     return data
 
 def _start_load_job(basename: str) -> str:
+    """Startet einen asynchronen Ladejob für die gegebene Datei.
+       Gibt die job_id zurück.
+    """
+
     key = _norm_stem(basename)
     existing = _name2job.get(key)
     if existing and _jobs.get(existing, {}).get("state") in ("pending","loading","ready"):
@@ -126,20 +137,22 @@ def _start_load_job(basename: str) -> str:
     _jobs[job_id] = {"state":"pending","progress":0.0,"message":"","name":basename,"data":None}
 
     def worker():
+        """Worker-Funktion für den Ladejob."""
+        
         try:
             _jobs[job_id]["state"]="loading"; _jobs[job_id]["progress"]=0.01
             f = _find_matching_file(basename)
             if not f:
                 _jobs[job_id]["state"]="error"; _jobs[job_id]["message"]="Keine passende Datei gefunden"
                 _log(f"❌ LOAD[{job_id}] Kein Match für: {basename}")
-                return
+                return            
             _log(f"🔎 LOAD[{job_id}] Datei gefunden: {f.name}")
             time.sleep(0.05)
             data = _load_numpy(f)
             _jobs[job_id]["data"]=data
             _jobs[job_id]["progress"]=1.0
             _jobs[job_id]["state"]="ready"; _jobs[job_id]["message"]=f"Geladen: {f.name}"
-            _log(f"✅ LOAD[{job_id}] IMU-Daten geladen ({f.name})")
+            _log(f"✅ LOAD[{job_id}] IMU-Daten geladen ({f.name})")            
         except Exception as e:
             _jobs[job_id]["state"]="error"; _jobs[job_id]["message"]=str(e)
             _log(f"⚠️ LOAD[{job_id}] Fehler: {e}")
@@ -152,12 +165,14 @@ def is_unity_playing() -> bool:
 
 def clear_all_jobs():
     """Alle Ladejobs & Zuordnungen verwerfen (Cache leeren)."""
+
     _jobs.clear()
     _name2job.clear()
     _log("♻️ Cache geleert (Jobs & Zuordnungen).")
 
 def get_latest_ready_data_for_current_selection():
     """Gibt das zuletzt READY geladene Datenarray zurück, aber nur wenn es zur aktuellen Auswahl passt."""
+
     global _current_selection_norm
     if not _current_selection_norm:
         return None
@@ -171,6 +186,8 @@ def get_latest_ready_data_for_current_selection():
     return None
 
 def get_latest_ready_name_for_current_selection():
+    """Gibt den Namen des zuletzt READY geladenen Jobs zurück, aber nur wenn er zur aktuellen Auswahl passt."""
+
     global _current_selection_norm
     if not _current_selection_norm:
         return None
@@ -196,6 +213,8 @@ class PlayStateIn(BaseModel):
 
 @app.get("/check")
 def check(name: str):
+    """Prüft, ob eine Datei mit dem gegebenen Basename im IMU-Ordner existiert."""
+
     f = _find_matching_file(name)
     exists = f is not None
     if exists: _log(f"🧭 CHECK: Match gefunden → {f.name}")
@@ -210,6 +229,10 @@ def check(name: str):
 
 @app.post("/load")
 def load(inp: LoadIn):
+    """Startet einen asynchronen Ladejob für die gegebene Datei.
+       Gibt die job_id zurück.
+    """
+
     key = _norm_stem(inp.name)
     existing = _name2job.get(key)
     if existing and _jobs.get(existing, {}).get("state") in ("pending","loading","ready"):
@@ -222,6 +245,8 @@ def load(inp: LoadIn):
 
 @app.get("/status/{job_id}")
 def status(job_id: str):
+    """Gibt den Status eines Ladejobs zurück."""
+
     job = _jobs.get(job_id)
     if not job: return {"state":"error","message":"Unbekannte job_id"}
     return {
@@ -233,6 +258,8 @@ def status(job_id: str):
 
 @app.post("/unity/selection")
 def unity_selection(sel: SelectionIn):
+    """Setzt die aktuelle Auswahl basierend auf der Unity-Auswahl."""
+
     global _current_selection_norm
     try:
         base = Path(sel.video).stem
@@ -245,6 +272,8 @@ def unity_selection(sel: SelectionIn):
 
 @app.post("/unity/state")
 def unity_state(inp: PlayStateIn):
+    """Setzt den Unity-Playback-Status (PLAYING/PAUSED)."""
+
     global unity_playing
     unity_playing = bool(inp.playing)
     _log(f"🎛️ Unity-Status: {'PLAYING' if unity_playing else 'PAUSED/STOPPED'}")
@@ -258,6 +287,8 @@ def cache_clear():
     return {"ok": True}
 
 def start_rest_api_in_thread():
+    """Startet die REST-API in einem separaten Daemon-Thread."""
+
     # Windows-spezifisch: Selector-Event-Loop verwenden
     if sys.platform.startswith("win"):
         try:
