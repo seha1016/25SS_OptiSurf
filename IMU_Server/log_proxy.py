@@ -11,18 +11,18 @@ class _GuiMultiLogProxy:
     def bind_handy(self, widget):
         self.handy = widget
 
-    # --- Aktiven Kanal setzen (wird beim Seitenwechsel gesetzt)
+    # Aktiven Kanal setzen (wird beim Seitenwechsel gesetzt)
     def set_active(self, mode: str):
         self._active = mode if mode in ("vr", "handy") else None
 
-    # --- Gezielte Inserts (um Modus strikt zu trennen)
+    # Gezielte Inserts je Modus
     def insert_vr(self, index, text):
         self._safe_write(self.vr, index, text)
 
     def insert_handy(self, index, text):
         self._safe_write(self.handy, index, text)
 
-    # --- Kontextabhängiger Insert (nutzt aktuellen aktiven Modus)
+    # Kontextabhängiger Insert (nutzt aktuellen aktiven Modus)
     def insert(self, index, text):
         if self._active == "vr":
             self._safe_write(self.vr, index, text)
@@ -30,28 +30,28 @@ class _GuiMultiLogProxy:
             self._safe_write(self.handy, index, text)
         # Falls kein aktiver Modus gesetzt: nirgendwohin schreiben (stille Trennung)
 
-    # --- Scroll-into-view im aktiven Modus
+    # Scroll-into-view im aktiven Modus
     def see(self, index):
         if self._active == "vr":
             self._safe_see(self.vr, index)
         elif self._active == "handy":
             self._safe_see(self.handy, index)
 
-    # --- Log löschen (nur aktives)
+    # Log löschen (nur aktives)
     def clear_active(self):
         if self._active == "vr":
             self._safe_clear(self.vr)
         elif self._active == "handy":
             self._safe_clear(self.handy)
 
-    # Optional gezielt:
+    # Log löschen (beide)
     def clear_vr(self):
         self._safe_clear(self.vr)
 
     def clear_handy(self):
         self._safe_clear(self.handy)
 
-    # --- interne Helfer (thread-safe via .after)
+    # Interne Helfer (thread-safe via .after)
     def _safe_write(self, widget, index, text):
         if widget is None:
             return
