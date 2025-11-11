@@ -22,10 +22,10 @@ For angles (-13,10,90): a-2268,1745,15708,4,5,6,7z
 
 //Definition of Components
 /// CAN-Communication
-  const int SPI_CS_PIN = 53; //Pin 10 for Uno & Pin 53 for Mega
+  const int SPI_CS_PIN = 9; //Pin 10 for Uno & Pin 53 for Mega
   MCP2515 mcp2515(SPI_CS_PIN);  //CAN-connection as object
-  MCP2515 mcp2515_LIN(53);
-  MCP2515 mcp2515_CUBE(49);
+  MCP2515 mcp2515_LIN(12); //53
+  MCP2515 mcp2515_CUBE(12); // 49
   //CAN messages to send and receive
     struct can_frame LINAK_Order;
     struct can_frame LINAK_Clear_error;
@@ -85,17 +85,17 @@ For angles (-13,10,90): a-2268,1745,15708,4,5,6,7z
 
 ///LINAK Motor Settings
   // CAN-ID's
-    int32_t id_LINAK_order_1=0x98EFC800; // extended Address: C8 (200)
-    int32_t id_LINAK_order_2=0x98EFD200; // extended Address: D2 (210)
-    int32_t id_LINAK_order_3=0x98EFDC00; // extended Address: DC (220)
+    int32_t id_LINAK_order_1 = 0x98EFC800; //0x98EFC800; // extended Address: C8 (200) 0x18EFC800
+    int32_t id_LINAK_order_2 = 0x98EFD200; //0x98EFD200; // extended Address: D2 (210) 0x18EFD200
+    int32_t id_LINAK_order_3 = 0x98EFDC00; //0x98EFDC00; // extended Address: DC (220) 0x18EFDC00
 
-    int32_t id_LINAK_answer_1=0x98FF00C8; // extended Address: C8 (200)
-    int32_t id_LINAK_answer_2=0x98FF00D2; // extended Address: D2 (210)
-    int32_t id_LINAK_answer_3=0x98FF00DC; // extended Address: DC (220)
+    int32_t id_LINAK_answer_1 = 0x98FF00C8; //0x98FF00C8; // extended Address: C8 (200)
+    int32_t id_LINAK_answer_2 = 0x98FF00D2; //0x98FF00D2; // extended Address: D2 (210)
+    int32_t id_LINAK_answer_3 = 0x98FF00DC; //0x98FF00DC; // extended Address: DC (220)
 
 
   //Limitation of angle to avoid damage of tripod joints
-    float angle_limit = 12.0;
+    float angle_limit = 13.0;
   //Use response of each motor
     int position_reply_LINAK_1 = 0;
     int position_reply_LINAK_2 = 0;
@@ -218,10 +218,12 @@ void setup() {
   Serial.print("Server läuft auf: ");
   Serial.println(Ethernet.localIP());
 }
+//------------------------------------------------------------------------------------------------------------
 
 
+//------------------------------------------------------------------------------------------------------------
 void loop() {
-  Serial.print("hier angekommen");
+  //Serial.print("hier angekommen");
 
   EthernetClient client = server.available();
     if (client) {
@@ -253,7 +255,7 @@ void loop() {
   LINAK_Unpack_CAN_reply();
   
   //Check for new serial message. If received, start main parts of the program
-  if(Serial_Receive()){
+  //if(Serial_Receive()){
     //Cubemars_Pack_CAN(); //send-command is implemented in function at the end of sketch
     LINAK_Pack_CAN();
 
@@ -265,7 +267,7 @@ void loop() {
     Serial.print(position_reply_LINAK_1); Serial.print(" | ");
     Serial.print(position_reply_LINAK_2); Serial.print(" | ");
     Serial.println(position_reply_LINAK_3);    
-  }
+  //}
 }
 
 
@@ -322,7 +324,6 @@ void splitValues(String data) {
 }
 
 
-
 ////General functions
 unsigned int float_to_uint(float x, float x_min, float x_max, float bits){
   //convert a float to an unsigned int, given range and number of bits  ///
@@ -362,9 +363,9 @@ bool Serial_Receive(){
     // Wenn der Buchstabe "A" als Beginn der Nachricht gelesen wurde:
     if(Serial.read() == checkLetterStart){
       // Read integers and save in Variables
-      angle_x_in= Serial.parseInt();
-      angle_y_in= Serial.parseInt();
-      angle_z_in= Serial.parseInt();
+      angle_x_in = Serial.parseInt();
+      angle_y_in = Serial.parseInt();
+      angle_z_in = Serial.parseInt();
       v_in = Serial.parseInt();
       kp_in = Serial.parseInt();
       kd_in = Serial.parseInt();
@@ -435,6 +436,7 @@ void LINAK_Pack_CAN(){
     LINAK_Order.data[1] = (LINAK_out_1 >> 8);
     mcp2515_LIN.sendMessage(&LINAK_Order);
   }
+
   if(abs(LINAK_out_2-position_reply_LINAK_2) > LINAK_comparator_threshold){
     delay(can_wait_time);
     LINAK_Order.can_id = id_LINAK_order_2;
@@ -459,11 +461,11 @@ void Cubemars_Start(){
   delay(100);
   mcp2515_CUBE.sendMessage(&Cube_enter_motor); //Enter the Controlling Mode
   delay(100);
-  mcp2515_CUBE.sendMessage(&Cube_set_origin);//Set the Origin to 0
+  mcp2515_CUBE.sendMessage(&Cube_set_origin); //Set the Origin to 0
   delay(100);
-  mcp2515_CUBE.sendMessage(&Cube_set_origin);//Set the Origin to 0
+  mcp2515_CUBE.sendMessage(&Cube_set_origin); //Set the Origin to 0
   delay(100);
-  mcp2515_CUBE.sendMessage(&Cube_set_origin);//Set the Origin to 0
+  mcp2515_CUBE.sendMessage(&Cube_set_origin); //Set the Origin to 0
   delay(100);
   mcp2515_CUBE.sendMessage(&Cube_enter_motor); //Enter the Controlling Mode
   delay(100);                                                                 
@@ -486,7 +488,7 @@ void Cubemars_Send_CAN(){
   kp_des_int = float_to_uint(kp_des, KP_MIN, KP_MAX, 12);
   kd_des_int = float_to_uint(kd_des, KD_MIN, KD_MAX, 12);
   t_des_int = float_to_uint(t_des, T_MIN, T_MAX, 12);
-  Serial.println(p_des_int);
+  //Serial.println(p_des_int);
   //Pack CAN frame
   Cube__des_pos.data[0] = p_des_int >> 8; 
   Cube__des_pos.data[1] = p_des_int & 0xFF;
