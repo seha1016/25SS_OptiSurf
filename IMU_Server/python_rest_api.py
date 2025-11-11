@@ -8,6 +8,7 @@ import numpy as np
 import ast
 import sys, asyncio
 
+# --------- API-Konfiguration ---------
 API_HOST = "127.0.0.1"
 API_PORT = 8765
 
@@ -105,7 +106,7 @@ def _load_numpy(path: Path):
     if data.ndim != 2 or data.shape[1] != 11:
         raise RuntimeError("Falsche Datenform. Erwartet (N,11).")
 
-    # meta als JSON prüfen
+    # Meta Daten als JSON prüfen
     try:
         try:
             meta = json.loads(meta_str)
