@@ -1959,6 +1959,15 @@ class App(tk.Tk):
                     except Exception as e:
                         handle_error(e)
                         return  # Falls Fehler, nicht wechseln
+                    
+            # Wenn wir gerade auf "vr" sind und Video abgespielt wird ist kein Wechsel erlaubt
+            if self.current_page == "vr" and name != "vr":
+                if is_unity_playing():
+                    messagebox.showwarning(
+                        "VR-Player läuft",
+                        "Der VR-Cache-Player läuft noch. Bitte stoppen Sie diesen vor dem Seitenwechsel."
+                    )
+                    return  # Abbruch -> bleib auf VR-Page
 
             # Seitenwechsel durchführen
             for _, frame in self.pages.items():
