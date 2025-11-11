@@ -93,21 +93,23 @@ DEFAULT_CONFIG = {
 }
 
 # ------------ Logging Handler für GUI-Textfelder --------------
-
 # Globale Instanz – bleibt für alte Helferfunktionen der bekannte Name
 log_output = _GuiMultiLogProxy()
 
 # --------------------------- Helfer & Logik ---------------------------
 def convert_timestamp(timestamp):
+    """Konvertiert einen Zeitstempel (in ms oder s) in ein lesbares Datum/Zeit-Format."""    
     if len(str(timestamp)) > 10:
         timestamp = timestamp / 1000
     dt = datetime.fromtimestamp(timestamp, tz=timezone.utc)
     return dt.strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
 
 def complementary_filter(acc_angle, gyro_rate, dt, alpha=0.98):
+    """Berechnet den komplementären Filterwert für einen Winkel."""
     return alpha * (acc_angle + gyro_rate * dt) + (1 - alpha) * acc_angle
 
 def process_imu_data(json_data):
+    """Verarbeitet empfangene IMU-Daten im JSON-Format und berechnet gefilterte Winkel."""
     global TIMESTAMP, ACCELEROMETER, GYROSCOPE, ORIENTATION_SENSOR
     try:
         imu_data = json.loads(json_data)
@@ -135,6 +137,7 @@ def process_imu_data(json_data):
         pitch_filtered = complementary_filter(np.deg2rad(pitch), gyro[1], dt)
         yaw_filtered   = complementary_filter(np.deg2rad(yaw),   gyro[2], dt, alpha=0.5)
 
+        # Winkellimit anwenden
         ANGLE_LIMIT = np.deg2rad(ANGLE_LIMIT_DEG)
         roll_filtered  = np.clip(roll_filtered,  -ANGLE_LIMIT, ANGLE_LIMIT)
         pitch_filtered = np.clip(pitch_filtered, -ANGLE_LIMIT, ANGLE_LIMIT)
@@ -142,8 +145,8 @@ def process_imu_data(json_data):
         return roll_filtered, pitch_filtered, yaw_filtered
 
     except json.JSONDecodeError:
-        print("❌ Fehler beim Dekodieren der JSON-Daten.")
         if log_output:
+            log_output.insert(tk.END, "❌ Fehler beim Dekodieren der JSON-Daten.\n")
             log_output.see(tk.END)
         return None, None, None
     except Exception as e:
@@ -151,6 +154,7 @@ def process_imu_data(json_data):
         return None, None, None
 
 def float_to_uint(x, x_min, x_max, bits):
+    """Konvertiert eine Fließkommazahl in einen unsigned Integer mit gegebener Bitauflösung."""
     span = x_max - x_min
     if bits == 12:
         return int((x - x_min) * 4095.0 / span)
@@ -160,6 +164,7 @@ def float_to_uint(x, x_min, x_max, bits):
         raise ValueError("Bitauflösung nicht unterstützt")
 
 def matrix_mult_vector(M, v):
+    """Multipliziert eine 3x3-Matrix mit einem 3D-Vektor."""
     return [
         M[0][0]*v[0] + M[0][1]*v[1] + M[0][2]*v[2],
         M[1][0]*v[0] + M[1][1]*v[1] + M[1][2]*v[2],
@@ -167,9 +172,12 @@ def matrix_mult_vector(M, v):
     ]
 
 def calculate_actuator_positions(roll, pitch, yaw):
+    """Berechnet die Positionen der Aktuatoren basierend auf den gegebenen Roll-, Pitch- und Yaw-Winkeln."""
     global P_ALT, TIMESTAMP
     if roll is None or pitch is None or yaw is None:
-        print("⚠️ Fehler bei der Berechnung der Motorpositionen: Keine gültigen Winkelwerte")
+        if log_output:
+            log_output.insert(tk.END, "⚠️ Fehler bei der Berechnung der Motorpositionen: Keine gültigen Winkelwerte\n")
+            log_output.see(tk.END)
         return None, None, None, None, None
 
     try:
@@ -177,6 +185,7 @@ def calculate_actuator_positions(roll, pitch, yaw):
         angle_y = pitch
         angle_z = yaw
 
+        # Transformation der Winkel für die drei LINAK-Aktuatoren
         angle_x_trans = angle_x * math.cos(angle_z) - angle_y * math.sin(angle_z)
         angle_y_trans = angle_x * math.sin(angle_z) + angle_y * math.cos(angle_z)
 
@@ -226,40 +235,39 @@ def calculate_actuator_positions(roll, pitch, yaw):
         linak_out_2 = max(min(linak_out_2, 2500), 0)
         linak_out_3 = max(min(linak_out_3, 2500), 0)
 
+        # Cubemars Position und Geschwindigkeit berechnen
         p_des = angle_z
         p_des_int = float_to_uint(p_des, P_MIN, P_MAX, 16)
 
-        if P_ALT[1] == 1740761935209:
-            v_des = 0.0
-        elif P_ALT[1] == TIMESTAMP:
+        if P_ALT[1] == 1740761935209 or P_ALT[1] == TIMESTAMP: # Initialwert des Timestamps, keine Geschwindigkeit berechnen 
             v_des = 0.0
         else:
+            # Berechnen der Geschwindigkeit in °/s
             v_des = (np.rad2deg(p_des) - np.rad2deg(P_ALT[0])) / ((TIMESTAMP - P_ALT[1]) / 1000)
             v_des = max(min(v_des, V_MAX), V_MIN)
 
         v_des_int = float_to_uint(v_des, V_MIN, V_MAX, 12)
 
+        # Speichern der aktuellen Position und des Timestamps für die nächste Berechnung
         P_ALT[0] = p_des
         P_ALT[1] = TIMESTAMP
-
-        update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, np.rad2deg(p_des), v_des)
-
-        if USE_ARDUINO:
-            send_to_arduino([int(linak_out_1), int(linak_out_2), int(linak_out_3), int(p_des_int), int(v_des_int)])
-
-        return linak_out_1, linak_out_2, linak_out_3, p_des_int, v_des_int
+       
+        return linak_out_1, linak_out_2, linak_out_3, p_des_int, v_des_int, p_des, v_des
     except Exception as e:
         handle_error(e)
-        return None, None, None, None, None
+        return None, None, None, None, None, None, None
 
 def drive_to_zero():
+    """Fährt die Cubemars-Aktor-Grundposition an (0° Winkel, 8°/s Geschwindigkeit).
+       Fährt LINAK-Aktuatoren auf einen Wert von 0 mm.
+    """
     if USE_ARDUINO and not SERVER_RUNNING:
         # Calculation for Cubemars
         p_des_zero = 0
         p_des_zero_int = float_to_uint(p_des_zero, P_MIN, P_MAX, 16)
         v_des_zero = 8
         v_des_zero_int = float_to_uint(v_des_zero, V_MIN, V_MAX, 12)
-        send_to_arduino([0, 0, 0, int(p_des_zero_int), int(v_des_zero_int)])
+        send_to_arduino([0, 0, 0, int(p_des_zero_int), int(v_des_zero_int)]) # LINAK auf 0 mm, Cubemars auf 0°
         log_output.insert(tk.END, "⏳ Warte 10 Sekunden...\n")
         root.after(10000, lambda: log_output.insert(tk.END, "✅ 10 Sekunden gewartet.\n"))
         log_output.insert(tk.END, "✅ Grundposition angefahren.\n")
@@ -272,7 +280,8 @@ def drive_to_zero():
         log_output.see(tk.END)
 
 # --------------------------- GUI Update Funktionen ---------------------------
-def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des, v_des):
+def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des, v_des, maxlen=100):
+    """Aktualisiert das GUI-Label mit den aktuellen IMU-Werten und Stellgrößen in der Handy-UI."""
     global TIMESTAMP
     if imu_text:
         imu_text.set(
@@ -289,13 +298,15 @@ def update_gui(roll, pitch, yaw, linak_out_1, linak_out_2, linak_out_3, p_des, v
             f"Cubemars Geschwindigkeit: {v_des:.3f}°/s\n"
         )
 
-    if len(ROLL_DATA) > 100:
+    # Handy-Plot-Datenpuffer füllen (deg)
+    if len(ROLL_DATA) > maxlen:
         ROLL_DATA.pop(0); PITCH_DATA.pop(0); YAW_DATA.pop(0)
     ROLL_DATA.append(np.rad2deg(roll))
     PITCH_DATA.append(np.rad2deg(pitch))
     YAW_DATA.append(np.rad2deg(yaw))
 
 def update_plot(i=None):
+    """Handy-Plot updaten (eigene Datenpuffer)."""
     ax.clear()
     ax.plot(ROLL_DATA,  label="Roll",  color="r")
     ax.plot(PITCH_DATA, label="Pitch", color="g")
@@ -306,7 +317,7 @@ def update_plot(i=None):
     ax.set_ylabel("Angle (°)")
     ax.legend()
 
-def update_gui_vr(roll, pitch, yaw, lin1, lin2, lin3, p_des, v_des):
+def update_gui_vr(roll, pitch, yaw, lin1, lin2, lin3, p_des, v_des, maxlen=100):
     """VR-Label aktualisieren (nur VR, Handy-UI bleibt unberührt)."""
     if imu_text_vr:
         imu_text_vr.set(
@@ -322,6 +333,13 @@ def update_gui_vr(roll, pitch, yaw, lin1, lin2, lin3, p_des, v_des):
             f"Cubemars Winkel: {p_des:.2f}°\n"
             f"Cubemars Geschwindigkeit: {v_des:.3f}°/s\n"
         )
+    
+    # VR-Plot-Datenpuffer füllen (deg)
+    if len(ROLL_DATA_VR) > maxlen:
+        ROLL_DATA_VR.pop(0); PITCH_DATA_VR.pop(0); YAW_DATA_VR.pop(0)
+    ROLL_DATA_VR.append(np.rad2deg(roll))
+    PITCH_DATA_VR.append(np.rad2deg(pitch))
+    YAW_DATA_VR.append(np.rad2deg(yaw))
 
 def update_plot_vr(i=None):
     """VR-Plot updaten (eigene Datenpuffer)."""
@@ -338,6 +356,7 @@ def update_plot_vr(i=None):
     ax_vr.legend()
 
 def update_port():
+    """Aktualisiert den Server-Port basierend auf dem Eingabefeld."""
     global PORT
     try:
         new_port = int(port_entry.get())
@@ -351,6 +370,7 @@ def update_port():
             log_output.see(tk.END)
 
 def update_angle_limit():
+    """Aktualisiert das Winkellimit basierend auf dem Eingabefeld."""
     global ANGLE_LIMIT_DEG, ANGLE_LIMIT
     try:
         # Videoplayback aktiv? -> Änderungen am Winkellimit sind gesperrt
@@ -379,6 +399,7 @@ def update_angle_limit():
             log_output.see(tk.END)
 
 def update_connection_settings():
+    """Aktualisiert die Verbindungseinstellungen basierend auf den Eingabefeldern."""
     try:
         global SERIAL_PORT, BAUD_RATE, IP_ARDUINO, PORT_ARDUINO, ARDUINO_CONNECTION
         ARDUINO_CONNECTION = False
@@ -400,12 +421,13 @@ def update_connection_settings():
         handle_error(e)
 
 def clear_log():
-    # löscht nur das aktive Modus-Log
+    """Löscht den Inhalt des aktiven Log-Textfelds."""
     if log_output:
         log_output.clear_active()
 
 # ------------------------ Helper Functions --------------------------
 def stop_server():
+    """Stoppt den laufenden Server."""
     global SERVER_SOCKET, SERVER_RUNNING
     SERVER_RUNNING = False
     if SERVER_SOCKET:
@@ -416,12 +438,14 @@ def stop_server():
         log_output.see(tk.END)
 
 def close_application():
+    """Beendet die Anwendung nach Bestätigung."""
     if messagebox.askokcancel("Programm beenden", "Möchten Sie das Programm wirklich beenden?"):
         stop_server()
         root.quit()
         root.destroy()
 
 def handle_error(exception):
+    """ Behandelt Ausnahmen, indem eine Fehlermeldung im Log-Textfeld und als Popup angezeigt wird."""
     error_message = f"Fehler: {str(exception)}"
     error_details = traceback.format_exc()
     if log_output:
@@ -431,30 +455,33 @@ def handle_error(exception):
 
 # ------------------------- Networking Functions -------------------------
 def get_local_ip():
+    """Gibt die lokale IP-Adresse des Hosts zurück."""
     return socket.gethostbyname(socket.gethostname())
 
 def ping_arduino():
+    """Führt einen Ping-Test zum Arduino durch und gibt True zurück, wenn erfolgreich."""
     response = subprocess.run(
         ["ping", "-n", "1", IP_ARDUINO],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         creationflags=subprocess.CREATE_NO_WINDOW
     )
-    print(f"🔗 Ping-Test zum Arduino: {response.returncode}")
+    if log_output:
+        log_output.insert(tk.END, f"🔗 Ping-Test zum Arduino: {response.returncode}\n")
+        log_output.see(tk.END)
     return response.returncode == 0
 
 def connect_to_arduino():
+    """Stellt eine Verbindung zum Arduino her, entweder über Serial oder Ethernet."""
     global arduino, USE_ARDUINO, CONNECTION_TYPE, ARDUINO_CONNECTION, ARDUINO_ERROR
     CONNECTION_TYPE = connection_type_var.get()
     try:
         if CONNECTION_TYPE == "serial":
             try:
                 arduino = serial.Serial(serial_port_var.get(), int(baud_rate_var.get()))
-                print("✅ Verbindung zum Arduino über Serial erfolgreich!")
                 if log_output: log_output.insert(tk.END, "✅ Verbindung zum Arduino über Serial erfolgreich!\n")
                 USE_ARDUINO = True; ARDUINO_CONNECTION = True; ARDUINO_ERROR = False
             except:
-                print("⚠️ Keine Verbindung zum Arduino über Serial!")
                 if log_output: log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino über Serial! Stelle sicher, dass es angeschlossen ist.\n")
                 USE_ARDUINO = False; ARDUINO_CONNECTION = False; ARDUINO_ERROR = True
         elif CONNECTION_TYPE == "ethernet":
@@ -462,19 +489,15 @@ def connect_to_arduino():
                 arduino = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 arduino.settimeout(5)
                 arduino.connect((ip_arduino_var.get(), int(port_arduino_var.get())))
-                print("✅ Verbindung zum Arduino über Ethernet erfolgreich!")
                 if log_output: log_output.insert(tk.END, "✅ Verbindung zum Arduino über Ethernet erfolgreich!\n")
                 USE_ARDUINO = True; ARDUINO_CONNECTION = True; ARDUINO_ERROR = False
             except socket.timeout:
-                print("⚠️ Ethernet: Zeitlimit überschritten!")
                 if log_output: log_output.insert(tk.END, "⚠️ Verbindung zum Arduino über Ethernet fehlgeschlagen: Zeitlimit überschritten!\n")
                 USE_ARDUINO = False; ARDUINO_CONNECTION = False; ARDUINO_ERROR = True
             except:
-                print("⚠️ Keine Verbindung zum Arduino über Ethernet!")
                 if log_output: log_output.insert(tk.END, "⚠️ Keine Verbindung zum Arduino über Ethernet! Stelle sicher, dass es angeschlossen ist.\n")
                 USE_ARDUINO = False; ARDUINO_CONNECTION = False; ARDUINO_ERROR = True
         else:
-            print("⚠️ Ungültiger Verbindungstyp.")
             if log_output: log_output.insert(tk.END, "⚠️ Ungültiger Verbindungstyp zum Arduino. Bitte 'serial' oder 'ethernet' verwenden.\n")
             USE_ARDUINO = False; ARDUINO_CONNECTION = False; ARDUINO_ERROR = True
         if log_output: log_output.see(tk.END)
@@ -482,14 +505,21 @@ def connect_to_arduino():
         handle_error(e)
 
 def send_data_via_url(values):
+    """Sendet Daten an den Arduino über eine HTTP-GET-Anfrage."""
     url = f"http://{IP_ARDUINO}/update?data=" + ",".join(map(str, values))
     try:
         response = requests.get(url, timeout=5)
-        print("📡 Antwort vom Arduino:", response.text)
+        if log_output:
+            log_output.insert(tk.END, f"📡 Antwort vom Arduino: {response.text}\n")
+            log_output.see(tk.END)
     except requests.RequestException as e:
-        print("⚠️ Fehler beim Senden der Daten:", e)
+        if log_output: 
+            log_output.insert(tk.END, f"⚠️ Fehler beim Senden der Daten: {e}\n")
+            log_output.see(tk.END)
+        handle_error(e)
 
 def send_to_arduino(motors):
+    """Sendet die berechneten Motorpositionen und Cubemars-Werte an den Arduino."""
     if USE_ARDUINO:
         try:
             data_string = f"a,{motors[0]},{motors[1]},{motors[2]},{motors[3]},{motors[4]},z\n"
@@ -499,13 +529,13 @@ def send_to_arduino(motors):
                 if URL_SEND:
                     send_data_via_url([0] + motors + [0])
                 else:
-                    arduino.sendall(data_string.encode())
-            print(f"📡 Gesendet an Arduino: {data_string}")
+                    arduino.sendall(data_string.encode())            
             if log_output:
+                log_output.insert(tk.END, f"📡 Gesendet an Arduino: {data_string}\n")
                 log_output.see(tk.END)
         except Exception as e:
-            print("⚠️ Fehler beim Senden der Daten an den Arduino")
             if log_output:
+                log_output.insert(tk.END, f"⚠️ Fehler beim Senden der Daten an den Arduino: {e}\n")
                 log_output.see(tk.END)
             handle_error(e)
 
@@ -527,7 +557,7 @@ def _vr_cache_player_tick():
     try:        
         playing = is_unity_playing()
         if not playing:
-            # Zurücksetzen, damit später wieder sauber neu gestattet wird
+            # Zurücksetzen, damit später wieder sauber neu gestartet wird
             _vr_play_started_at = None
             _vr_warn_arduino_once = False
             return  # nichts zu tun
@@ -572,8 +602,6 @@ def _vr_cache_player_tick():
         # virtueller Zeitstempel für Dynamik/Vel. (ms seit Start – oder real ms jetzt)
         # 'virtuell': Start auf "jetzt", + t_now*1000
         TIMESTAMP = int(time.time() * 1000)  # epoch-ms
-        # Alternativ: konsistente virtuelle Achse:
-        # TIMESTAMP = _vr_start_epoch_ms + int(t_now * 1000)
 
         # Arduino-Status einmalig warnen (nur beim ersten aktiven Tick)
         if not _vr_warn_arduino_once and not ARDUINO_CONNECTION:
@@ -585,31 +613,18 @@ def _vr_cache_player_tick():
         orig_imu_text = globals().get("imu_text")
         try:
             globals()["imu_text"] = None  # verhindert, dass update_gui() die Handy-UI beschreibt
-            lin1, lin2, lin3, p_des_int, v_des_int = calculate_actuator_positions(roll, pitch, yaw)
+            lin1, lin2, lin3, p_des_int, v_des_int, p_des, v_des = calculate_actuator_positions(roll, pitch, yaw)
         finally:
             globals()["imu_text"] = orig_imu_text
 
-        # 2) VR-UI aktualisieren (eigene Label & Plotdaten)
-        if lin1 is not None:
-            # p_des_int, v_des_int sind int; wenn du Gradwerte fürs Label willst,
-            # kannst du p_des/v_des aus calculate_actuator_positions zurückgeben.
-            p_des = np.rad2deg(P_ALT[0]) if "P_ALT" in globals() and P_ALT is not None else 0.0
-            v_des = v_des_int if isinstance(v_des_int, (int,float)) else 0.0
-            update_gui_vr(roll, pitch, yaw, lin1, lin2, lin3, p_des, v_des)
+        # 2) Daten an Arduino senden (wenn verbunden)
+        if USE_ARDUINO:
+            send_to_arduino([int(lin1), int(lin2), int(lin3), int(p_des_int), int(v_des_int)])
 
-        # VR-Plot-Puffer füllen (deg)
-        ROLL_DATA_VR.append(np.rad2deg(roll))
-        PITCH_DATA_VR.append(np.rad2deg(pitch))
-        YAW_DATA_VR.append(np.rad2deg(yaw))
-        # optional: Länge begrenzen
-        maxlen = 500
-        if len(ROLL_DATA_VR) > maxlen:
-            del ROLL_DATA_VR[:-maxlen]
-            del PITCH_DATA_VR[:-maxlen]
-            del YAW_DATA_VR[:-maxlen]
+        # 3) VR-UI aktualisieren
+        if lin1 is not None and lin2 is not None and lin3 is not None:
+            update_gui_vr(roll, pitch, yaw, lin1, lin2, lin3, np.rad2deg(p_des), v_des, maxlen=500)
 
-        # Ende erreicht? – Bei Loop-Video kann Unity erneut /unity/state setzen → wir laufen bis t_last und halten dann an.
-        # (Kein Autoloop hier; Loopen steuert Unity via Videoplayer)
     except Exception as e:
         handle_error(e)
 
@@ -629,8 +644,8 @@ def start_vr_cache_player():
     root.after(_vr_tick_ms, _tick)
 
 # --------------------------- GUI-Logging & IMU-Ordner ---------------------------
-
 def _gui_log(msg: str):
+    """Schreibt eine Nachricht in das VR-Log-Textfeld."""
     # Alles aus der REST-API (Unity/VR) gehört ins VR-Log.
     log_output.insert_vr("end", msg + "\n")
 
@@ -639,9 +654,9 @@ def _get_imu_folder() -> str | None:
     return IMU_DATA_FOLDER
 
 def _set_unity_selection(basename: str):
+    """Setzt das Label in der Unity/VR-Seite auf den gegebenen Dateinamen."""
     global unity_selected_label_var
     try:
-        # hole dir den Tk root: das Label gehört ja zum gleichen Tk
         root.after(0, lambda: unity_selected_label_var.set(basename))
     except Exception:
         if unity_selected_label_var is not None:
@@ -665,7 +680,7 @@ class MainMenuPage(tk.Frame):
         for text, cmd in btns:
             tk.Button(self, text=text, width=35, height=2, command=cmd).pack(pady=10)
 
-        tk.Label(self, text="© Sommersemester 2025 – Forschung & Lehre", font=("Arial", 10)).pack(side="bottom", pady=10)
+        tk.Label(self, text="Wintersemester 2025/26 – Forschung & Lehre", font=("Arial", 10)).pack(side="bottom", pady=10)
 
 # --------------------------- Editor Seite ---------------------------
 class EditorPage(tk.Frame):
@@ -716,7 +731,6 @@ class EditorPage(tk.Frame):
         tk.Button(left, text="Datei wählen…", command=self._pick_input).pack(anchor="w", pady=(2,6))
         self.input_label = tk.Label(left, text="(keine Datei gewählt)", wraplength=420, justify="left")
         self.input_label.pack(anchor="w", pady=(0,8))
-
         ttk.Separator(left, orient="horizontal").pack(fill="x", pady=6)
 
         # Editor-Parameter
@@ -745,7 +759,6 @@ class EditorPage(tk.Frame):
         self._btn_ds_default_bg = self.btn_ds.cget("bg")
         self._btn_ds_default_fg = self.btn_ds.cget("fg")
         self._apply_ds_button_style()
-
         ttk.Separator(left, orient="horizontal").pack(fill="x", pady=6)
 
         # Zielordner & Speichern
@@ -759,7 +772,7 @@ class EditorPage(tk.Frame):
         tk.Button(btn_save_row, text="Speichern", command=self._save_converted).pack(side="left")
         ttk.Separator(left, orient="horizontal").pack(fill="x", pady=6)
 
-        # Editor-Log (nur für Editor) – Zeilenindex beachten: jetzt row=3 und row=4
+        # Editor-Log (nur für Editor)
         tk.Label(left, text="Editor-Log", font=("Arial", 10, "bold")).pack(anchor="w", pady=(0,4))
         log_frame = tk.Frame(left)
         log_frame.pack(fill="both", expand=True)
@@ -829,7 +842,7 @@ class EditorPage(tk.Frame):
         self.conv_container.grid_remove()
 
     def _editor_log(self, msg: str):
-        """Thread-safe write to the editor log Text widget (instance method)."""
+        """Thread-sicher Log-Eintrag im Editor-Log-Textfeld."""
         try:
             if getattr(self, "log_output", None) is not None:
                 try:
@@ -845,6 +858,7 @@ class EditorPage(tk.Frame):
 
     # ----- Callbacks -----
     def _pick_input(self):
+        """Öffnet Dateiauswahl-Dialog für Rohdatei (BIN/CSV)."""
         p = filedialog.askopenfilename(
             title="Rohdatei wählen",
             filetypes=[("Rohdaten","*.bin;*.csv"), ("BIN","*.bin"), ("CSV","*.csv"), ("Alle","*.*")]
@@ -859,6 +873,7 @@ class EditorPage(tk.Frame):
         self._editor_log(f"📥 Eingabe: {path}")
 
     def _pick_save_folder(self):
+        """Öffnet Ordnerauswahl-Dialog für Zielordner."""
         d = filedialog.askdirectory(title="Zielordner wählen")
         if not d:
             return
@@ -975,6 +990,7 @@ class EditorPage(tk.Frame):
 
     # ----- Helpers -----
     def _load_raw_imu_bin(self, path: Path) -> np.ndarray:
+        """Lädt Roh-IMU-Daten aus BIN-Datei (ESP32-Format)."""
         # ESP32: float32 little-endian, 6er-Gruppen: AccelX,Y,Z, GyroX,Y,Z (deg/s)
         data = np.fromfile(path, dtype='<f4')
         if data.size % 6 != 0:
@@ -982,6 +998,7 @@ class EditorPage(tk.Frame):
         return data.reshape((-1, 6)).astype(np.float32, copy=False)
 
     def _load_raw_imu_csv(self, path: Path) -> np.ndarray:
+        """Lädt Roh-IMU-Daten aus CSV-Datei (6 Spalten, optional Kopf)."""
         # Erwartet 6 Spalten in Reihenfolge wie oben; Kopf erlaubt
         try:
             arr = np.loadtxt(path, delimiter=',', dtype=np.float32, skiprows=1)
@@ -994,6 +1011,9 @@ class EditorPage(tk.Frame):
         return arr
 
     def _crop_by_time(self, raw6: np.ndarray, rate_hz: float, start_s: float, end_s: float) -> Tuple[np.ndarray, np.ndarray]:
+        """Schneidet raw6 nach Zeit (start_s, end_s in Sekunden) zu.
+        Liefert (raw6_cropped, t_cropped), wobei t ab 0 beginnt.
+        """
         n = raw6.shape[0]
         t = np.arange(n, dtype=np.float32) / float(rate_hz)
         start_s = max(0.0, float(start_s))
@@ -1049,6 +1069,7 @@ class EditorPage(tk.Frame):
         return np.stack([roll, pitch, yaw], axis=1).astype(np.float32)
 
     def _load_raw6(self, path: Path) -> np.ndarray:
+        """Lädt Roh-IMU-Daten (6 Werte pro Sample) aus BIN/CSV-Datei."""
         ext = path.suffix.lower()
         if ext == ".bin":
             return self._load_raw_imu_bin(path)
@@ -1058,6 +1079,7 @@ class EditorPage(tk.Frame):
             raise RuntimeError("Nur BIN/CSV als Rohformat unterstützt.")
 
     def _fill_preview(self, rows):
+        """Füllt die Vorschau-Tabelle mit den gegebenen Zeilen (Liste von Tupeln)."""
         for i in self.preview.get_children():
             self.preview.delete(i)
         for row in rows:
@@ -1214,6 +1236,7 @@ class EditorPage(tk.Frame):
             self.btn_ds.configure(text="Vorschau auf Zielfrequenz (Aus)")
 
     def _toggle_preview_downsample(self):
+        """Toggle: Vorschau auf Zielfrequenz (an/aus)."""
         self.preview_downsample_enabled = not self.preview_downsample_enabled
         self._apply_ds_button_style()
         self.preview_offset_idx = 0     # neu berechnen → von vorne anzeigen
@@ -1260,7 +1283,7 @@ class EditorPage(tk.Frame):
 class ConfigPage(tk.Frame):
     """
     Links: aktuelle Werte + Eingabefelder für neue Werte + Speichern.
-    Rechts: Bild aus /images (per Pillow, optional; sonst Tkinter PhotoImage).
+    Rechts: Bild aus /images per Pillow
     """
     def __init__(self, master, go_home):
         super().__init__(master)
@@ -1315,6 +1338,7 @@ class ConfigPage(tk.Frame):
 
         # Speichern-Button
         def _save():
+            """Sammelt Werte, fragt Sicherheitsabfrage, speichert in JSON."""
             try:
                 # Werte sammeln
                 new_cfg = {
@@ -1563,7 +1587,7 @@ class VRModePage(tk.Frame):
         imu_text_vr = imu_text_var
         
         ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
-        tk.Label(control_frame_2, text="VR-Player Surfboard-Simulator v1.0 ©", font=("Arial", 12)).pack(pady=2)
+        tk.Label(control_frame_2, text="VR-Player Surfboard-Simulator v1.0", font=("Arial", 12)).pack(pady=2)
         tk.Label(control_frame_2, text="Bitte beachten Sie die Sicherheitsvorkehrungen.", font=("Arial", 10)).pack(pady=2)
 
         # --- display_frame (Log + Plot)
@@ -1589,6 +1613,8 @@ class VRModePage(tk.Frame):
         ani_vr = FuncAnimation(fig_local, update_plot_vr, interval=500)
 
     def _list_imu_files(self):
+        """Listet alle .imu.npz Dateien im IMU_DATA_FOLDER im Listbox-Widget auf."""
+        global IMU_DATA_FOLDER
         try:
             file_listbox.delete(0, tk.END)
             if not os.path.isdir(IMU_DATA_FOLDER):
@@ -1601,6 +1627,7 @@ class VRModePage(tk.Frame):
             handle_error(e)
 
     def _choose_imu_folder(self):
+        """Öffnet einen Dialog zum Auswählen des IMU-Daten-Ordners."""
         global IMU_DATA_FOLDER
         try:
             folder = filedialog.askdirectory(initialdir=IMU_DATA_FOLDER or os.getcwd(), title="Ordner mit IMU-Daten wählen")
@@ -1615,6 +1642,7 @@ class VRModePage(tk.Frame):
             handle_error(e)
 
     def _vr_reset(self):
+        """VR-Modus Reset: Prüft Unity-Playback, leert Cache, setzt Auswahl zurück, loggt."""
         try:
             # 1) Unity-Playback prüfen
             if is_unity_playing():
@@ -1780,7 +1808,7 @@ class HandyModePage(tk.Frame):
         imu_text = imu_text_var
 
         ttk.Separator(control_frame_2, orient="horizontal").pack(fill="x", pady=5)
-        tk.Label(control_frame_2, text="IMU Server Surfboard-Simulator v1.0 ©", font=("Arial", 12)).pack(pady=2)
+        tk.Label(control_frame_2, text="IMU Server Surfboard-Simulator v1.0", font=("Arial", 12)).pack(pady=2)
         tk.Label(control_frame_2, text="Bitte beachten Sie die Sicherheitsvorkehrungen.", font=("Arial", 10)).pack(pady=2)
 
         # --- display_frame (Log + Plot)
@@ -1805,6 +1833,7 @@ class HandyModePage(tk.Frame):
         ani = FuncAnimation(fig_local, update_plot, interval=500)
 
     def _start_server(self):
+        """Startet den IMU-Datenserver im Hintergrund."""
         global SERVER_SOCKET, SERVER_RUNNING, USE_ARDUINO, ARDUINO_ERROR, ARDUINO_CONNECTION
         try:
             if SERVER_RUNNING:
@@ -1840,6 +1869,7 @@ class HandyModePage(tk.Frame):
                 log_output.see(tk.END)
 
             def listen_for_clients():
+                """Hört auf eingehende Client-Verbindungen und startet Threads zur Behandlung."""
                 while SERVER_RUNNING:
                     try:
                         client_socket, client_address = SERVER_SOCKET.accept()
@@ -1852,21 +1882,38 @@ class HandyModePage(tk.Frame):
                         break
 
             def handle_client(client_socket):
+                """Behandelt die Kommunikation mit einem verbundenen Client."""
                 with client_socket:
                     while SERVER_RUNNING:
                         try:
                             json_data = client_socket.recv(1024).decode("utf-8")
                             if not json_data:
                                 break
-                            roll_f, pitch_f, yaw_f = process_imu_data(json_data)
-                            calculate_actuator_positions(roll_f, pitch_f, yaw_f)
 
-                            if USE_ARDUINO and ARDUINO_ERROR:
-                                if log_output:
-                                    log_output.insert_handy(tk.END, "⚠️ Fehler bei der Verbindung zum Arduino. Bitte erneut verbinden.\n")
-                                    log_output.see(tk.END)
-                                ARDUINO_CONNECTION = False
-                                break
+                            # IMU-Daten verarbeiten
+                            roll_f, pitch_f, yaw_f = process_imu_data(json_data)
+                            lin1, lin2, lin3, p_des_int, v_des_int, p_des, v_des = calculate_actuator_positions(roll_f, pitch_f, yaw_f)                            
+
+                            # Daten an Arduino senden
+                            if USE_ARDUINO:
+                                if ARDUINO_ERROR:
+                                    if log_output:
+                                        log_output.insert_handy(tk.END, "⚠️ Fehler bei der Verbindung zum Arduino. Bitte erneut verbinden.\n")
+                                        log_output.see(tk.END)
+                                    ARDUINO_CONNECTION = False
+                                    break
+                                try:
+                                    send_to_arduino([int(lin1), int(lin2), int(lin3), int(p_des_int), int(v_des_int)])
+                                except Exception as e:
+                                    if log_output:
+                                        log_output.insert_handy(tk.END, f"⚠️ Fehler beim Senden der Befehle an den Arduino: {e}\n")
+                                        log_output.see(tk.END)
+                                    ARDUINO_ERROR = True
+                                    break  
+
+                            # Handy-UI aktualisieren
+                            if lin1 is not None and lin2 is not None and lin3 is not None:
+                                update_gui(roll_f, pitch_f, yaw_f, lin1, lin2, lin3, np.rad2deg(p_des), v_des)                           
                         except ConnectionResetError:
                             break
 
@@ -1896,6 +1943,7 @@ class App(tk.Tk):
 
         # --- Navigation mit Sicherheitsabfrage, falls Server läuft ---
         def go_to(name: str):
+            """Wechselt zur Seite mit dem gegebenen Namen, ggf. mit Sicherheitsabfrage."""
             # Wenn wir gerade auf "handy" sind und wegwechseln wollen:
             if self.current_page == "handy" and name != "handy":
                 # globalen Server-Status prüfen
@@ -1958,6 +2006,7 @@ class App(tk.Tk):
         self._update_status_led()
     
     def _update_status_led(self):
+        """Aktualisiert die Status-LED für die Arduino-Verbindung."""
         try:
             global ARDUINO_CONNECTION, ARDUINO_ERROR
             if status_led_canvas:
@@ -1980,6 +2029,7 @@ if __name__ == "__main__":
     _cfg = load_config(DEFAULT_CONFIG, CONFIG_PATH)
     MpMa, MaA, MpP, L_init = apply_config_to_globals(_cfg, DEFAULT_CONFIG)
 
+    # GUI starten
     root = App()
     try:
         set_hooks(
