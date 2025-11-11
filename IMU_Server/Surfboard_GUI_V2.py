@@ -1,4 +1,3 @@
-from email import header
 import socket
 import json
 import threading
@@ -22,7 +21,6 @@ import os
 from pathlib import Path
 from typing import Tuple
 from PIL import Image, ImageTk  # Pillow optional
-import logging
 
 from python_rest_api import start_rest_api_in_thread, set_hooks, is_unity_playing, get_latest_ready_data_for_current_selection, is_unity_playing, clear_all_jobs
 from config_handler import load_config, save_config, apply_config_to_globals
