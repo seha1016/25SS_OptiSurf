@@ -176,7 +176,7 @@ def calculate_actuator_positions(roll, pitch, yaw):
         if log_output:
             log_output.insert(tk.END, "⚠️ Fehler bei der Berechnung der Motorpositionen: Keine gültigen Winkelwerte\n")
             log_output.see(tk.END)
-        return None, None, None, None, None
+        return None, None, None, None, None, None, None
 
     try:
         angle_x = roll
